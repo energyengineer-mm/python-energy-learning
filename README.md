@@ -2,7 +2,7 @@
 
 An interactive, single-page learning platform for practical Python in energy engineering: energy time series (pandas), grid modelling and load flow (pandapower), BESS control and market optimisation (PyPSA), district heating (pandapipes) and geothermal heat.
 
-**Live site:** https://YOUR-USERNAME.github.io/python-energy-learning-path/
+**Live site:** https://YOUR-USERNAME.github.io/python-energy-learning/
 
 ## What is inside
 
