@@ -8172,6 +8172,1468 @@ print(f"Profit per MW and year: {annual.loc['with_deg', 'profit_eur'] / P_NOM:,.
 </tbody></table></div>
 </section>
 </article>
+<!-- ============ WEEK 5 DISTRICT HEATING HYDRAULICS ============ -->
+<article class="view module" id="view-week-5" data-view="week-5" data-title="Week 5 – District heating hydraulics and heat losses">
+<header class="modhead">
+  <div class="kicker">Week 5 · module</div>
+  <h1>District heating hydraulics and heat losses with pandapipes</h1>
+  <div class="facts"><span><b>Time:</b> 8–10 h</span><span><b>Environment:</b> <code>grid</code></span><span><b>Runs:</b> <span class="tag browser">exercises in browser</span> <span class="tag local">pandapipes locally</span></span><span><b>Prerequisites:</b> Weeks 2–3 (pandapower way of building and solving networks), Week 4 for the module’s second week</span></div>
+</header>
+<nav class="secnav" aria-label="Sections of this module"></nav>
+
+<section class="msec" data-sec="objectives" data-title="Objectives">
+<h2><span class="secno">1</span>Objectives</h2>
+<div class="prose">
+<p>Weeks 5–6 are the plan’s stand-alone module on the heat side. It follows Week 4 and builds on the pandapower skills of Weeks 2–3 and the PyPSA model of Week 4. The plan’s goal for this week: calculate the hydraulic and thermal behaviour of a district heating network (mass flows, flow velocities, pressure drop, heat loss, supply and return temperatures) and understand how they depend on the network’s temperature level.</p>
+<p>By the end of the week you can:</p>
+<ul>
+  <li>build a pandapipes heating network: <code>create_junction</code>, <code>create_pipe_from_parameters</code>, <code>create_circ_pump_const_pressure</code>, <code>create_heat_consumer</code>;</li>
+  <li>choose the calculation mode: <code>"sequential"</code> (hydraulics first, then heat) or <code>"bidirectional"</code> (coupled), which is needed when the consumer mass flow depends on temperature;</li>
+  <li>read <code>res_junction.t_k</code>, <code>res_pipe.v_mean_m_per_s</code> and <code>res_heat_consumer</code>, and check them with Q = ṁ·c<sub>p</sub>·ΔT, the Darcy–Weisbach equation and the pipe heat loss q = U·π·D·(T<sub>water</sub> − T<sub>ground</sub>);</li>
+  <li>close the heat balance of a network and avoid a pitfall in how it is computed;</li>
+  <li>compare temperature levels (90/60 and 70/40 °C) and the effect of a badly adjusted substation.</li>
+</ul>
+<p><b>Plan’s mini-project:</b> a radial network with 5–10 consumers at two temperature levels, with a heat balance, and a consumer whose return temperature is 10 K too high.</p>
+<p><b>Estimated time:</b> 8–10 hours: theory and figures 2 h, worked example 1 h, five browser exercises 2–2.5 h, mini-project 3–4 h.</p>
+</div>
+<div class="note bess"><p><b>Why it matters for BESS work.</b> From the plan: an outlook on sector coupling, where heat-side flexibility (heat storage, heat pumps) is the battery’s counterpart. Thermal storage in district heating is often far cheaper per MWh than batteries, and a heat pump links the two networks. Week 6 puts both into one PyPSA model.</p></div>
+<div class="note"><p><b>What runs where.</b> pandapipes runs locally in the <code>grid</code> environment (pandapipes 0.18 with pandapower 3.3.3 and pandas 2.3). In the browser you rebuild its relations with numpy and compare with the pandapipes results of the worked example, which are embedded. All numbers are <span class="tag illus">Illustrative</span>.</p></div>
+</section>
+
+<section class="msec" data-sec="theory" data-title="Theory">
+<h2><span class="secno">2</span>Theory</h2>
+<div class="prose">
+<h3>2.1 How a district heating network works</h3>
+<p>A heat plant warms water and a circulation pump drives it through the supply pipes to substations, where heat exchangers pass the heat to buildings; the cooled water returns through a parallel return pipe. Each substation controls its flow to meet its demand, so the network’s mass flow follows the load. The temperature difference between supply and return (ΔT) decides how much water must move for a given heat: a large ΔT means small flows, small pipes, low pumping power and low return temperatures that help heat pumps, solar and geothermal sources (Week 6).</p>
+</div>
+<figure>
+<svg viewBox="0 0 700 240" role="img" aria-labelledby="fw51t">
+<title id="fw51t">Structure of a district heating network: plant, pump, supply and return pipes, substations</title>
+<g font-size="12">
+<rect x="15" y="70" width="120" height="100" rx="8" class="fi-copper-soft st-line" stroke-width="1.5"/>
+<text x="75" y="98" text-anchor="middle" class="svgtext" font-weight="600">Heat plant</text><text x="75" y="118" text-anchor="middle" class="svgmuted" font-size="11">boiler, CHP, heat</text><text x="75" y="133" text-anchor="middle" class="svgmuted" font-size="11">pump, geothermal</text>
+<circle cx="160" cy="160" r="14" class="fi-surface2 st-steel" stroke-width="2"/><path d="M152 160 l14 -7 v14 z" class="fi-steel"/><text x="160" y="195" text-anchor="middle" class="svgmuted" font-size="11">circulation pump</text>
+<path d="M135 90 H660" class="st-copper" stroke-width="5"/><text x="400" y="80" class="svgtext" font-size="11.5">supply 90 °C (or 70 °C)</text>
+<path d="M135 160 H146 M174 160 H660" class="st-steel" stroke-width="5"/><text x="400" y="178" class="svgtext" font-size="11.5">return 55–60 °C (or 40 °C)</text>
+<g stroke-width="1.5"><rect x="250" y="105" width="80" height="40" rx="5" class="fi-surface2 st-line"/><rect x="420" y="105" width="80" height="40" rx="5" class="fi-surface2 st-line"/><rect x="580" y="105" width="80" height="40" rx="5" class="fi-surface2 st-line"/></g>
+<g class="svgtext" text-anchor="middle" font-size="11"><text x="290" y="129">substation</text><text x="460" y="129">substation</text><text x="620" y="129">substation</text></g>
+<g class="st-ink" stroke-width="1.5"><path d="M290 90 V105 M290 145 V160 M460 90 V105 M460 145 V160 M620 90 V105 M620 145 V160"/></g>
+<text x="350" y="225" text-anchor="middle" class="svgmuted" font-size="11.5">Q = ṁ · cp · (T_supply − T_return): the same heat with a smaller ΔT needs more water</text>
+</g>
+</svg>
+<figcaption>Figure W5.1 A radial two-pipe network. pandapipes models supply and return as separate pipes joined by the pump at the plant and by the heat consumers.</figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.2 Heat flow, mass flow and velocity</h3>
+</div>
+<div class="formula">Q = ṁ · c_p · (T_in − T_out) &nbsp;&nbsp;[W = kg/s · J/(kg K) · K]<br>v = ṁ / (ρ · π D² / 4) &nbsp;&nbsp;[m/s]<span class="fnote">Water at 90 °C: ρ ≈ 965 kg/m³, c_p ≈ 4.2 kJ/(kg K). 1.2 MW at ΔT = 35 K needs about 8.2 kg/s; at 20 K, 14.3 kg/s, 75 % more.</span></div>
+<figure>
+<svg viewBox="0 0 700 250" role="img" aria-labelledby="fw53t">
+<title id="fw53t">Mass flow needed for 1.2 MW as a function of the temperature difference</title>
+<g font-size="12">
+<g class="st-line" stroke-width="0.8">
+<path d="M80 200.0 H440"/>
+<path d="M80 140.0 H440"/>
+<path d="M80 80.0 H440"/>
+<path d="M80 20.0 H440"/>
+</g>
+<path d="M80 20 V200 H440" class="st-ink" stroke-width="1.2" fill="none"/>
+<g class="svgmuted" font-size="11" text-anchor="end"><text x="74" y="204.0">0</text><text x="74" y="144.0">10</text><text x="74" y="84.0">20</text><text x="74" y="24.0">30</text></g>
+<g class="svgmuted" font-size="11" text-anchor="middle"><text x="80.0" y="216">10</text><text x="170.0" y="216">20</text><text x="260.0" y="216">30</text><text x="350.0" y="216">40</text><text x="440.0" y="216">50</text></g>
+<text x="260.0" y="234" text-anchor="middle" class="svgmuted" font-size="11.5">ΔT supply − return [K]</text>
+<text x="34" y="110.0" text-anchor="middle" class="svgmuted" font-size="11.5" transform="rotate(-90 34 110.0)">mass flow for 1.2 MW [kg/s]</text>
+<polyline points="80.0,28.2 84.5,36.3 89.0,43.8 93.5,50.6 98.0,56.8 102.5,62.5 107.0,67.8 111.5,72.7 116.0,77.3 120.5,81.5 125.0,85.4 129.5,89.1 134.0,92.6 138.5,95.9 143.0,98.9 147.5,101.8 152.0,104.5 156.5,107.1 161.0,109.6 165.5,111.9 170.0,114.1 174.5,116.2 179.0,118.2 183.5,120.1 188.0,121.9 192.5,123.6 197.0,125.3 201.5,126.9 206.0,128.4 210.5,129.9 215.0,131.3 219.5,132.6 224.0,133.9 228.5,135.2 233.0,136.4 237.5,137.5 242.0,138.6 246.5,139.7 251.0,140.7 255.5,141.7 260.0,142.7 264.5,143.7 269.0,144.6 273.5,145.4 278.0,146.3 282.5,147.1 287.0,147.9 291.5,148.7 296.0,149.5 300.5,150.2 305.0,150.9 309.5,151.6 314.0,152.3 318.5,152.9 323.0,153.6 327.5,154.2 332.0,154.8 336.5,155.4 341.0,155.9 345.5,156.5 350.0,157.0 354.5,157.6 359.0,158.1 363.5,158.6 368.0,159.1 372.5,159.6 377.0,160.0 381.5,160.5 386.0,160.9 390.5,161.4 395.0,161.8 399.5,162.2 404.0,162.6 408.5,163.0 413.0,163.4 417.5,163.8 422.0,164.2 426.5,164.6 431.0,164.9 435.5,165.3 440.0,165.6" fill="none" class="st-steel" stroke-width="2.4"/>
+<circle cx="305.0" cy="150.9" r="5" class="fi-copper"/>
+<circle cx="260.0" cy="142.7" r="5" class="fi-steel"/>
+<circle cx="170.0" cy="114.1" r="5" class="fi-copper"/>
+<g font-size="11.5"><text x="470" y="44" class="svgtext">For 1.2 MW (DN150 velocity):</text>
+<text x="470" y="68" class="svgmuted">ΔT 35 K (90/55): 8.2 kg/s, 0.47 m/s</text>
+<text x="470" y="88" class="svgmuted">ΔT 30 K (70/40): 9.6 kg/s, 0.55 m/s</text>
+<text x="470" y="108" class="svgmuted">ΔT 20 K: 14.3 kg/s, 0.83 m/s</text>
+<text x="470" y="140" class="svgmuted">Pressure loss grows roughly</text><text x="470" y="158" class="svgmuted">with ṁ², pumping power</text><text x="470" y="176" class="svgmuted">with ṁ³.</text></g>
+</g>
+</svg>
+<figcaption>Figure W5.2 Mass flow is inversely proportional to ΔT. A poor return temperature at one substation therefore costs flow capacity in the whole network (Exercise W5.5). <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.3 Pressure loss</h3>
+<p>Friction makes the pressure fall along each pipe. pandapipes computes it with the Darcy–Weisbach equation. By default (pandapipes 0.18) the friction factor is the laminar term 64/Re plus the fully rough Nikuradse value; the Colebrook–White equation, which also covers the transition between smooth and rough flow, can be chosen with <code>pipeflow(net, friction_model="colebrook")</code>. In this example Colebrook gives a 10–25 % higher pressure loss (tested 27 Nov 2026; Exercise W5.2). Say which model you used.</p>
+</div>
+<div class="formula">Δp / L = λ / D · ρ v² / 2 &nbsp;&nbsp;[Pa/m], &nbsp;&nbsp; Re = ρ v D / μ<br>default: λ = 64/Re + [−2 log₁₀(k / (3.71 D))]^(−2) &nbsp;&nbsp; Colebrook: 1/√λ = −2 log₁₀(k/(3.71 D) + 2.51/(Re √λ))<span class="fnote">k pipe roughness (sample code: 0.05 mm), μ dynamic viscosity (3.1·10⁻⁴ Pa s at 90 °C). Pump hydraulic power ≈ V̇ · Δp along the longest circuit, divided by the pump efficiency for electrical power.</span></div>
+<figure>
+<svg viewBox="0 0 700 250" role="img" aria-labelledby="fw54t">
+<title id="fw54t">Friction factor versus Reynolds number: pandapipes default and Colebrook-White</title>
+<g font-size="12">
+<g class="st-line" stroke-width="0.8">
+<path d="M80 200.0 H440"/>
+<path d="M80 140.0 H440"/>
+<path d="M80 80.0 H440"/>
+<path d="M80 20.0 H440"/>
+</g>
+<path d="M80 20 V200 H440" class="st-ink" stroke-width="1.2" fill="none"/>
+<g class="svgmuted" font-size="11" text-anchor="end"><text x="74" y="204.0">0.01</text><text x="74" y="144.0">0.02</text><text x="74" y="84.0">0.03</text><text x="74" y="24.0">0.04</text></g>
+<g class="svgmuted" font-size="11" text-anchor="middle"><text x="139.7" y="216">10⁴</text><text x="289.9" y="216">10⁵</text><text x="440.0" y="216">10⁶</text></g>
+<text x="260.0" y="234" text-anchor="middle" class="svgmuted" font-size="11.5">Reynolds number (log scale)</text>
+<text x="34" y="110.0" text-anchor="middle" class="svgmuted" font-size="11.5" transform="rotate(-90 34 110.0)">friction factor λ</text>
+<polyline points="80.0,72.4 84.6,78.9 89.1,84.9 93.7,90.6 98.2,95.8 102.8,100.7 107.3,105.3 111.9,109.5 116.5,113.5 121.0,117.2 125.6,120.7 130.1,123.9 134.7,126.9 139.2,129.7 143.8,132.3 148.4,134.7 152.9,137.0 157.5,139.1 162.0,141.1 166.6,143.0 171.1,144.7 175.7,146.3 180.3,147.8 184.8,149.2 189.4,150.5 193.9,151.7 198.5,152.8 203.0,153.8 207.6,154.8 212.2,155.7 216.7,156.6 221.3,157.4 225.8,158.1 230.4,158.8 234.9,159.5 239.5,160.1 244.1,160.6 248.6,161.2 253.2,161.6 257.7,162.1 262.3,162.5 266.8,162.9 271.4,163.3 275.9,163.6 280.5,164.0 285.1,164.3 289.6,164.5 294.2,164.8 298.7,165.0 303.3,165.3 307.8,165.5 312.4,165.7 317.0,165.9 321.5,166.0 326.1,166.2 330.6,166.3 335.2,166.5 339.7,166.6 344.3,166.7 348.9,166.8 353.4,166.9 358.0,167.0 362.5,167.1 367.1,167.2 371.6,167.3 376.2,167.4 380.8,167.4 385.3,167.5 389.9,167.6 394.4,167.6 399.0,167.7 403.5,167.7 408.1,167.8 412.7,167.8 417.2,167.8 421.8,167.9 426.3,167.9 430.9,168.0 435.4,168.0 440.0,168.0" fill="none" class="st-steel" stroke-width="2.2"/>
+<polyline points="80.0,18.5 84.6,23.4 89.1,28.0 93.7,32.6 98.2,37.0 102.8,41.2 107.3,45.4 111.9,49.4 116.5,53.3 121.0,57.1 125.6,60.8 130.1,64.4 134.7,67.9 139.2,71.3 143.8,74.6 148.4,77.8 152.9,80.9 157.5,83.9 162.0,86.8 166.6,89.7 171.1,92.5 175.7,95.2 180.3,97.8 184.8,100.3 189.4,102.8 193.9,105.2 198.5,107.6 203.0,109.8 207.6,112.1 212.2,114.2 216.7,116.3 221.3,118.3 225.8,120.3 230.4,122.2 234.9,124.0 239.5,125.8 244.1,127.6 248.6,129.3 253.2,130.9 257.7,132.5 262.3,134.0 266.8,135.5 271.4,136.9 275.9,138.3 280.5,139.7 285.1,141.0 289.6,142.2 294.2,143.5 298.7,144.6 303.3,145.8 307.8,146.8 312.4,147.9 317.0,148.9 321.5,149.9 326.1,150.8 330.6,151.7 335.2,152.6 339.7,153.4 344.3,154.2 348.9,154.9 353.4,155.6 358.0,156.3 362.5,157.0 367.1,157.6 371.6,158.2 376.2,158.8 380.8,159.3 385.3,159.9 389.9,160.4 394.4,160.8 399.0,161.3 403.5,161.7 408.1,162.1 412.7,162.5 417.2,162.8 421.8,163.2 426.3,163.5 430.9,163.8 435.4,164.1 440.0,164.3" fill="none" class="st-copper" stroke-width="2.2"/>
+<polyline points="80.0,58.7 84.6,65.1 89.1,71.2 93.7,76.8 98.2,82.1 102.8,87.0 107.3,91.5 111.9,95.8 116.5,99.8 121.0,103.5 125.6,106.9 130.1,110.2 134.7,113.2 139.2,116.0 143.8,118.6 148.4,121.0 152.9,123.3 157.5,125.4 162.0,127.4 166.6,129.2 171.1,130.9 175.7,132.5 180.3,134.0 184.8,135.4 189.4,136.7 193.9,137.9 198.5,139.1 203.0,140.1 207.6,141.1 212.2,142.0 216.7,142.9 221.3,143.7 225.8,144.4 230.4,145.1 234.9,145.7 239.5,146.3 244.1,146.9 248.6,147.4 253.2,147.9 257.7,148.4 262.3,148.8 266.8,149.2 271.4,149.6 275.9,149.9 280.5,150.2 285.1,150.5 289.6,150.8 294.2,151.1 298.7,151.3 303.3,151.5 307.8,151.7 312.4,151.9 317.0,152.1 321.5,152.3 326.1,152.5 330.6,152.6 335.2,152.7 339.7,152.9 344.3,153.0 348.9,153.1 353.4,153.2 358.0,153.3 362.5,153.4 367.1,153.5 371.6,153.6 376.2,153.6 380.8,153.7 385.3,153.8 389.9,153.8 394.4,153.9 399.0,153.9 403.5,154.0 408.1,154.0 412.7,154.1 417.2,154.1 421.8,154.1 426.3,154.2 430.9,154.2 435.4,154.2 440.0,154.3" fill="none" class="st-steel" stroke-width="2.2" stroke-dasharray="6 4"/>
+<polyline points="80.0,16.8 84.6,21.6 89.1,26.2 93.7,30.6 98.2,35.0 102.8,39.2 107.3,43.3 111.9,47.3 116.5,51.1 121.0,54.8 125.6,58.4 130.1,62.0 134.7,65.4 139.2,68.7 143.8,71.9 148.4,75.0 152.9,78.0 157.5,80.9 162.0,83.8 166.6,86.5 171.1,89.2 175.7,91.8 180.3,94.3 184.8,96.7 189.4,99.1 193.9,101.4 198.5,103.6 203.0,105.7 207.6,107.8 212.2,109.8 216.7,111.8 221.3,113.7 225.8,115.5 230.4,117.2 234.9,118.9 239.5,120.6 244.1,122.1 248.6,123.7 253.2,125.1 257.7,126.5 262.3,127.9 266.8,129.2 271.4,130.5 275.9,131.7 280.5,132.9 285.1,134.0 289.6,135.0 294.2,136.1 298.7,137.0 303.3,138.0 307.8,138.9 312.4,139.7 317.0,140.6 321.5,141.3 326.1,142.1 330.6,142.8 335.2,143.5 339.7,144.1 344.3,144.7 348.9,145.3 353.4,145.9 358.0,146.4 362.5,146.9 367.1,147.3 371.6,147.8 376.2,148.2 380.8,148.6 385.3,149.0 389.9,149.3 394.4,149.6 399.0,150.0 403.5,150.3 408.1,150.5 412.7,150.8 417.2,151.0 421.8,151.3 426.3,151.5 430.9,151.7 435.4,151.9 440.0,152.1" fill="none" class="st-copper" stroke-width="2.2" stroke-dasharray="6 4"/>
+<circle cx="342.2" cy="166.7" r="3.5" class="fi-ink"/>
+<circle cx="311.5" cy="165.6" r="3.5" class="fi-ink"/>
+<circle cx="278.3" cy="155.3" r="3.5" class="fi-ink"/>
+<circle cx="247.9" cy="152.5" r="3.5" class="fi-ink"/>
+<circle cx="326.0" cy="152.5" r="3.5" class="fi-ink"/>
+<circle cx="295.6" cy="151.2" r="3.5" class="fi-ink"/>
+<g font-size="11.5"><path d="M470 40 h24" class="st-steel" stroke-width="2.2"/><text x="500" y="44" class="svgtext">default (64/Re + Nikuradse)</text>
+<path d="M470 62 h24" class="st-copper" stroke-width="2.2"/><text x="500" y="66" class="svgtext">Colebrook–White</text>
+<text x="470" y="92" class="svgmuted">solid: DN150, dashed: DN80</text>
+<circle cx="476" cy="112" r="3.5" class="fi-ink"/><text x="486" y="116" class="svgmuted">the six pipes of the example</text>
+<text x="470" y="150" class="svgmuted">At the example’s Re (5·10⁴ – 2·10⁵)</text><text x="470" y="168" class="svgmuted">the flow is not yet fully rough,</text><text x="470" y="186" class="svgmuted">so the two models differ.</text></g>
+</g>
+</svg>
+<figcaption>Figure W5.3 The default friction model is simpler and slightly optimistic in the transition region. For design work use Colebrook (or the model your network operator uses) and compare.</figcaption>
+</figure>
+<div class="note verify"><p><span class="tag verify">Verify current value</span> Design rules for comparison, as the plan’s Definition of Done asks. A Swedish industry study (<a href="https://energiforsk.se/media/30563/dimensionering-av-servisledningar-i-distributionssystem-energiforskrapport-2021-813.pdf" target="_blank" rel="noopener">Energiforsk report 2021:813</a>) describes the long-standing practice of staying below 1 m/s and 100 Pa/m in service pipes, and questions whether it is still needed. An IEA Bioenergy Task 32 report on <a href="https://nachhaltigwirtschaften.at/resources/iea_pdf/reports/iea_bioenergy_task32_cost_analysis_district_heating.pdf" target="_blank" rel="noopener">district heating cost analysis</a> cites typical maximum specific pressure drops of 150–200 Pa/m from planning guides and pipe manufacturers. These are rules of thumb, not standards; for a project use the network operator’s design guide.</p></div>
+
+<div class="prose">
+<h3>2.4 Heat loss along a buried pipe</h3>
+<p>A pipe loses heat to the ground in proportion to the temperature difference. Along the pipe the water cools exponentially towards the ground temperature. pandapipes relates the heat transfer coefficient U to the outer diameter (if one is given; otherwise to the inner one, as in the sample code), so take U from the manufacturer’s W/m figure rather than from an insulation thickness (Exercise W5.3).</p>
+</div>
+<div class="formula">q = U · π · D · (T_water − T_ground) &nbsp;&nbsp;[W/m]<br>T(x) = T_g + (T_in − T_g) · exp(−U · π · D · x / (ṁ · c_p))<span class="fnote">Sample code: U = 0.5 W/(m²K) on D = 0.15 m at 90 °C water and 10 °C ground gives 18.8 W/m. The relative loss rises when the flow falls: in summer the same pipe loses about the same heat, but the network delivers much less.</span></div>
+<figure>
+<svg viewBox="0 0 700 250" role="img" aria-labelledby="fw55t">
+<title id="fw55t">Supply temperature along a DN150 pipe at design flow and at a quarter of it</title>
+<g font-size="12">
+<g class="st-line" stroke-width="0.8">
+<path d="M80 200.0 H440"/>
+<path d="M80 140.0 H440"/>
+<path d="M80 80.0 H440"/>
+<path d="M80 20.0 H440"/>
+</g>
+<path d="M80 20 V200 H440" class="st-ink" stroke-width="1.2" fill="none"/>
+<g class="svgmuted" font-size="11" text-anchor="end"><text x="74" y="204.0">78</text><text x="74" y="144.0">82</text><text x="74" y="84.0">86</text><text x="74" y="24.0">90</text></g>
+<g class="svgmuted" font-size="11" text-anchor="middle"><text x="80.0" y="216">0 km</text><text x="152.0" y="216">1 km</text><text x="224.0" y="216">2 km</text><text x="296.0" y="216">3 km</text><text x="368.0" y="216">4 km</text><text x="440.0" y="216">5 km</text></g>
+<text x="260.0" y="234" text-anchor="middle" class="svgmuted" font-size="11.5">distance along DN150 supply pipe [m]</text>
+<text x="34" y="110.0" text-anchor="middle" class="svgmuted" font-size="11.5" transform="rotate(-90 34 110.0)">water temperature [°C]</text>
+<polyline points="80.0,20.0 86.1,20.7 92.2,21.4 98.3,22.1 104.4,22.8 110.5,23.4 116.6,24.1 122.7,24.8 128.8,25.5 134.9,26.2 141.0,26.9 147.1,27.6 153.2,28.2 159.3,28.9 165.4,29.6 171.5,30.3 177.6,31.0 183.7,31.6 189.8,32.3 195.9,33.0 202.0,33.7 208.1,34.4 214.2,35.1 220.3,35.7 226.4,36.4 232.5,37.1 238.6,37.8 244.7,38.4 250.8,39.1 256.9,39.8 263.1,40.5 269.2,41.2 275.3,41.8 281.4,42.5 287.5,43.2 293.6,43.9 299.7,44.5 305.8,45.2 311.9,45.9 318.0,46.6 324.1,47.2 330.2,47.9 336.3,48.6 342.4,49.2 348.5,49.9 354.6,50.6 360.7,51.3 366.8,51.9 372.9,52.6 379.0,53.3 385.1,53.9 391.2,54.6 397.3,55.3 403.4,55.9 409.5,56.6 415.6,57.3 421.7,57.9 427.8,58.6 433.9,59.3 440.0,59.9" fill="none" class="st-steel" stroke-width="2.4"/>
+<polyline points="80.0,20.0 86.1,22.8 92.2,25.5 98.3,28.2 104.4,31.0 110.5,33.7 116.6,36.4 122.7,39.1 128.8,41.8 134.9,44.5 141.0,47.2 147.1,49.9 153.2,52.6 159.3,55.3 165.4,57.9 171.5,60.6 177.6,63.3 183.7,65.9 189.8,68.6 195.9,71.2 202.0,73.8 208.1,76.5 214.2,79.1 220.3,81.7 226.4,84.3 232.5,86.9 238.6,89.5 244.7,92.1 250.8,94.7 256.9,97.3 263.1,99.8 269.2,102.4 275.3,105.0 281.4,107.5 287.5,110.1 293.6,112.6 299.7,115.2 305.8,117.7 311.9,120.2 318.0,122.7 324.1,125.3 330.2,127.8 336.3,130.3 342.4,132.8 348.5,135.3 354.6,137.8 360.7,140.2 366.8,142.7 372.9,145.2 379.0,147.6 385.1,150.1 391.2,152.6 397.3,155.0 403.4,157.4 409.5,159.9 415.6,162.3 421.7,164.7 427.8,167.2 433.9,169.6 440.0,172.0" fill="none" class="st-copper" stroke-width="2.4"/>
+<g font-size="11.5"><path d="M470 40 h24" class="st-steel" stroke-width="2.4"/><text x="500" y="44" class="svgtext">design flow 8.3 kg/s</text><text x="500" y="60" class="svgmuted">87.3 °C after 5 km</text>
+<path d="M470 84 h24" class="st-copper" stroke-width="2.4"/><text x="500" y="88" class="svgtext">quarter flow (summer)</text><text x="500" y="104" class="svgmuted">79.9 °C after 5 km</text>
+<text x="470" y="140" class="svgmuted">Same pipe, same U = 0.5 W/(m²K):</text><text x="470" y="158" class="svgmuted">low flow means a larger</text><text x="470" y="176" class="svgmuted">temperature drop.</text></g>
+</g>
+</svg>
+<figcaption>Figure W5.4 The exponential cooling law, extrapolated to 5 km to make the effect visible. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.5 Coupled or sequential: the calculation modes</h3>
+<p>A heat consumer in pandapipes is given its heat demand (<code>qext_w</code>) and its return temperature (<code>treturn_k</code>). Its mass flow therefore depends on the supply temperature that reaches it, which depends on the heat losses, which depend on the mass flows. In <code>"sequential"</code> mode pandapipes solves the hydraulics first with assumed temperatures and then the heat transfer, without going back; in <code>"bidirectional"</code> mode it solves both together. The plan’s sample code notes that with sequential mode its heat balance misses by about 1 %; the test run here gave −1.15 %, and 0.09 % in bidirectional mode.</p>
+</div>
+<figure>
+<svg viewBox="0 0 700 200" role="img" aria-labelledby="fw56t">
+<title id="fw56t">Sequential versus bidirectional calculation in pandapipes</title>
+<g font-size="12">
+<g stroke-width="1.5"><rect x="15" y="20" width="320" height="165" rx="8" class="fi-surface2 st-line"/><rect x="365" y="20" width="320" height="165" rx="8" class="fi-copper-soft st-line"/></g>
+<g class="svgtext" font-weight="600"><text x="30" y="44">mode="sequential"</text><text x="380" y="44">mode="bidirectional"</text></g>
+<g stroke-width="1.5"><rect x="35" y="60" width="120" height="44" rx="5" class="fi-steel-soft st-line"/><rect x="195" y="60" width="120" height="44" rx="5" class="fi-surface st-line"/>
+<rect x="385" y="60" width="120" height="44" rx="5" class="fi-steel-soft st-line"/><rect x="545" y="60" width="120" height="44" rx="5" class="fi-surface st-line"/></g>
+<g class="svgtext" text-anchor="middle" font-size="11.5"><text x="95" y="86">hydraulics</text><text x="255" y="86">heat transfer</text><text x="445" y="86">hydraulics</text><text x="605" y="86">heat transfer</text></g>
+<g class="st-steel" stroke-width="2" fill="none"><path d="M155 82 h38"/><path d="M505 76 h38"/><path d="M543 90 h-38"/></g>
+<g class="svgmuted" font-size="11"><text x="30" y="130">one pass: consumer flows use assumed</text><text x="30" y="146">temperatures → balance error ≈ 1 %</text><text x="30" y="168">fine when flows are fixed (e.g. pumps, valves)</text>
+<text x="380" y="130">iterated together until both agree</text><text x="380" y="146">→ balance error 0.09 % (0.002 % with</text><text x="380" y="162">the outlet-temperature check, 2.6)</text><text x="380" y="178">needed for heat consumers with qext_w</text></g>
+</g>
+</svg>
+<figcaption>Figure W5.5 Use the coupled mode whenever consumer flows follow from their heat demand. Results from the test run of the worked example, 27 Nov 2026.</figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.6 The heat balance, and a tested correction to the plan’s check</h3>
+<p>The plan’s Definition of Done asks for a closed heat balance: source = consumers + pipe losses, within 0.5 %. Sample code 4 computes the pipe losses as Σ ṁ·c<sub>p</sub>·(T<sub>from</sub> − T<sub>to</sub>). In pandapipes 0.18, however, <code>t_to_k</code> is the temperature of the junction at the end of the pipe <i>after</i> all streams entering it have mixed; the temperature of the water leaving the pipe itself is <code>t_outlet_k</code>. Where streams of different temperature meet (in the sample code the return of the consumer at the junction node mixes with the returns of A and B), the two differ, and the balance computed with <code>t_to_k</code> is wrong by exactly the mixing.</p>
+</div>
+<figure>
+<svg viewBox="0 0 700 250" role="img" aria-labelledby="fw57t">
+<title id="fw57t">Mixing at a return junction: pipe outlet temperatures and the mixed junction temperature</title>
+<g font-size="12">
+<circle cx="300" cy="120" r="16" class="fi-copper-soft st-copper" stroke-width="2"/><text x="300" y="124" text-anchor="middle" class="svgtext" font-size="11">mix</text>
+<g class="st-steel" stroke-width="3" fill="none"><path d="M60 50 L286 112"/><path d="M60 120 H284"/><path d="M60 190 L286 128"/><path d="M316 120 H560"/></g>
+<g class="svgtext" font-size="11.5"><text x="30" y="40">return of A: 2.07 kg/s, outlet 54.8 °C</text><text x="30" y="112">consumer at the node: 2.74 kg/s, 55.0 °C</text><text x="30" y="214">return of B (bad substation): 4.84 kg/s, outlet 64.9 °C</text>
+<text x="330" y="110">junction: 59.9 °C → trunk return</text></g>
+<rect x="400" y="150" width="285" height="88" rx="6" class="fi-surface2 st-line" stroke-width="1.5"/>
+<g class="svgtext" font-size="11.5"><text x="412" y="172" font-weight="600">Balance error (bad case)</text><text x="412" y="194">with t_to_k (mixed): −4.62 %</text><text x="412" y="214">with t_outlet_k (pipe outlet): −0.005 %</text><text x="412" y="232" class="svgmuted">base case: 0.09 % and 0.004 %</text></g>
+</g>
+</svg>
+<figcaption>Figure W5.6 pandapipes 0.18, test run of 27 Nov 2026: pipe A’s return appears to “warm up” from 55.0 to 59.9 °C if <code>t_to_k</code> is used. The worked example keeps the plan’s line and adds the corrected check. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.7 Temperature level and a badly adjusted substation</h3>
+<p>Lowering the network temperature from 90/55 to 70/40 °C cuts the heat loss, because the pipes are cooler, but needs more flow, because ΔT shrinks from 35 to 30 K; pressure loss and pumping power rise. Return temperature is the lever operators can influence at the substations: one consumer returning 10 K too warm raises its own flow by 40 % in the example, nearly doubles the pressure loss in its branch and warms the return at the plant by 5 K, which is exactly what heat pumps and geothermal plants (Week 6) do not want.</p>
+</div>
+<figure>
+<svg viewBox="0 0 700 230" role="img" aria-labelledby="fw58t">
+<title id="fw58t">Comparison of 90/55 and 70/40 degC operation for the same heat demand</title>
+<g font-size="12">
+<text x="20" y="46" class="svgtext" font-size="12">trunk ṁ [kg/s]</text>
+<rect x="170" y="30" width="140.0" height="14" class="fi-steel"/>
+<rect x="170" y="47" width="163.2" height="14" class="fi-copper"/>
+<text x="316.0" y="42" class="svgmuted" font-size="11">8.28</text>
+<text x="339.2" y="59" class="svgmuted" font-size="11">9.65 (+17 %)</text>
+<text x="20" y="94" class="svgtext" font-size="12">max dp/L [Pa/m]</text>
+<rect x="170" y="78" width="140.0" height="14" class="fi-steel"/>
+<rect x="170" y="95" width="188.1" height="14" class="fi-copper"/>
+<text x="316.0" y="90" class="svgmuted" font-size="11">54.8</text>
+<text x="364.1" y="107" class="svgmuted" font-size="11">73.6 (+34 %)</text>
+<text x="20" y="142" class="svgtext" font-size="12">pipe loss [kW]</text>
+<rect x="170" y="126" width="140.0" height="14" class="fi-steel"/>
+<rect x="170" y="143" width="100.8" height="14" class="fi-copper"/>
+<text x="316.0" y="138" class="svgmuted" font-size="11">23.3</text>
+<text x="276.8" y="155" class="svgmuted" font-size="11">16.8 (-28 %)</text>
+<text x="20" y="190" class="svgtext" font-size="12">pumping [W]</text>
+<rect x="170" y="174" width="140.0" height="14" class="fi-steel"/>
+<rect x="170" y="191" width="218.8" height="14" class="fi-copper"/>
+<text x="316.0" y="186" class="svgmuted" font-size="11">373</text>
+<text x="394.8" y="203" class="svgmuted" font-size="11">583 (+56 %)</text>
+<g font-size="11.5"><rect x="505" y="30" width="14" height="12" class="fi-steel"/><text x="525" y="41" class="svgtext">90/55 °C</text><rect x="505" y="52" width="14" height="12" class="fi-copper"/><text x="525" y="63" class="svgtext">70/40 °C</text>
+<text x="505" y="100" class="svgmuted">Same 1.2 MW demand,</text><text x="505" y="118" class="svgmuted">same pipes. Pumping power</text><text x="505" y="136" class="svgmuted">is the hydraulic estimate of</text><text x="505" y="154" class="svgmuted">Exercise W5.4 (no pump</text><text x="505" y="172" class="svgmuted">efficiency).</text></g>
+</g>
+</svg>
+<figcaption>Figure W5.7 pandapipes results for the sample network at two temperature levels. In a real network the lower level also changes the heat sources’ efficiency, which this hydraulic model does not include. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+<div class="note"><p><b>Coupling with pandapower.</b> The plan notes that a pandapower and a pandapipes network can be coupled (multinet), so that for example a heat pump’s electrical and thermal effects are studied together. That is an advanced topic; Week 6 takes the system view with PyPSA instead.</p></div>
+</section>
+
+<section class="msec" data-sec="methods" data-title="Key methods">
+<h2><span class="secno">3</span>Key methods</h2>
+<p class="src">From the plan’s method list, checked with pandapipes 0.18.0 and pandapower 3.3.3 on 27 Nov 2026. <span class="tag verify">Versions as of Nov 2026 – verify</span></p>
+<div class="method"><h4>create_empty_network, create_junction</h4><p>The fluid is chosen with the network; junctions need an initial pressure and temperature (starting values only).</p><pre><code>net = pps.create_empty_network(fluid="water")
+j = pps.create_junction(net, pn_bar=6, tfluid_k=273.15 + 90, name="Plant_S")</code></pre></div>
+<div class="method"><h4>create_pipe_from_parameters</h4><p>Length in km, diameter in mm, roughness in mm, U in W/(m²K) related to the outer diameter if <code>outer_diameter_mm</code> is set; <code>sections</code> splits the pipe for the temperature profile.</p><pre><code>pps.create_pipe_from_parameters(net, j_from, j_to, length_km=0.5, inner_diameter_mm=150,
+                                k_mm=0.05, u_w_per_m2k=0.5, text_k=273.15 + 10, sections=5)</code></pre></div>
+<div class="method"><h4>create_circ_pump_const_pressure</h4><p>Closes the loop at the plant: fixes the supply pressure, the pressure lift and the supply temperature.</p><pre><code>pps.create_circ_pump_const_pressure(net, return_junction=jr0, flow_junction=js0,
+                                    p_flow_bar=6.0, plift_bar=3.0, t_flow_k=273.15 + 90)</code></pre></div>
+<div class="method"><h4>create_heat_consumer</h4><p>Connects supply and return; here with a heat demand and a fixed return temperature, so its mass flow follows from both.</p><pre><code>pps.create_heat_consumer(net, from_junction=js1, to_junction=jr1, qext_w=400e3,
+                         treturn_k=273.15 + 55, name="Consumer")</code></pre></div>
+<div class="method"><h4>pipeflow</h4><p><code>mode="bidirectional"</code> couples hydraulics and heat; <code>friction_model</code> selects the friction factor (default as in section 2.3, also <code>"colebrook"</code>, <code>"swamee-jain"</code>).</p><pre><code>pps.pipeflow(net, mode="bidirectional", friction_model="colebrook")</code></pre></div>
+<div class="method"><h4>Results</h4><pre><code>net.res_junction.t_k, net.res_junction.p_bar
+net.res_pipe[["v_mean_m_per_s", "mdot_from_kg_per_s", "reynolds", "lambda",
+              "t_from_k", "t_to_k", "t_outlet_k", "p_from_bar", "p_to_bar"]]
+net.res_heat_consumer              # mass flow, temperatures
+net.res_circ_pump_pressure         # qext_w = heat supplied by the plant</code></pre></div>
+</section>
+
+<section class="msec" data-sec="example" data-title="Worked example">
+<h2><span class="secno">4</span>Worked example: the plan’s sample code 4</h2>
+<div class="prose">
+<p>The plan’s sample code 4, tested in November 2026 according to the plan. Identifiers and comments are translated into English; the logic is unchanged. It was re-run here on 27 Nov 2026 with pandapipes 0.18.0 and pandapower 3.3.3. <span class="tag local">Re-test locally after translation</span> <span class="tag verify">Versions as of Nov 2026 – verify</span></p>
+<ol class="steps">
+  <li><b>Network:</b> supply and return junctions for the plant, a branching node and two consumers (A, B); a circulation pump with 6 bar supply pressure, 3 bar lift and 90 °C supply temperature.</li>
+  <li><b>Pipes:</b> 500 m DN150 trunk, 200 m DN100 to A, 300 m DN80 to B, each as a supply and a return pipe, U = 0.5 W/(m²K), ground 10 °C.</li>
+  <li><b>Consumers:</b> 400 kW at the branching node, 300 kW at A, 500 kW at B, each returning at 55 °C.</li>
+  <li><b>Solve</b> in bidirectional mode, then check the heat balance, the plant’s return temperature and each pipe’s velocity, mass flow and specific pressure loss.</li>
+</ol>
+</div>
+<div class="codeblock-head"><span class="cb-title">w5_dh_pandapipes.py (sample code 4)</span><span class="tag local">Local</span><span class="tag verify">Versions as of Nov 2026 – verify</span></div>
+<pre><code>"""Week 5 worked example (plan, sample code 4): hydraulic and thermal calculation of a district heating
+network with a heat balance (pandapipes).
+
+Translated from the plan's Hungarian sample code; identifiers and comments in English, logic unchanged.
+Run in the 'grid' environment (pandapipes 0.18, pandapower 3.3).
+"""
+import pandapipes as pps
+
+# Small radial DH network: heat plant -&gt; 500 m trunk -&gt; 3 heat consumers (supply and return branch)
+net = pps.create_empty_network(fluid='water')
+T_SUPPLY, T_GROUND = 273.15 + 90, 273.15 + 10          # K
+names = ['Plant', 'Junction', 'Consumer_A', 'Consumer_B']
+js = [pps.create_junction(net, pn_bar=6, tfluid_k=T_SUPPLY, name=n + '_S') for n in names]
+jr = [pps.create_junction(net, pn_bar=3, tfluid_k=T_SUPPLY - 30, name=n + '_R') for n in names]
+
+# Circulation pump: supply pressure 6 bar, lift 3 bar, supply temperature 90 C
+pps.create_circ_pump_const_pressure(net, return_junction=jr[0], flow_junction=js[0],
+                                    p_flow_bar=6.0, plift_bar=3.0, t_flow_k=T_SUPPLY)
+
+# Pipes: (from, to, length km, inner diameter mm). U [W/(m2 K)] refers to the outer diameter
+# (if not given, it equals the inner one): q [W/m] = U * pi * D * (T_water - T_ground)
+sections = [(0, 1, 0.50, 150), (1, 2, 0.20, 100), (1, 3, 0.30, 80)]
+for a, b, l_km, d_mm in sections:
+    pipe = dict(length_km=l_km, inner_diameter_mm=d_mm, k_mm=0.05,
+                u_w_per_m2k=0.5, text_k=T_GROUND, sections=5)
+    pps.create_pipe_from_parameters(net, js[a], js[b], **pipe)   # supply branch
+    pps.create_pipe_from_parameters(net, jr[b], jr[a], **pipe)   # return branch
+
+# Heat consumers: heat extraction [W] and fixed return temperature (55 C)
+heat_demand_w = {1: 400e3, 2: 300e3, 3: 500e3}
+for i, q in heat_demand_w.items():
+    pps.create_heat_consumer(net, from_junction=js[i], to_junction=jr[i],
+                             qext_w=q, treturn_k=273.15 + 55, name=names[i])
+
+# The consumer mass flow depends on temperature -&gt; coupled (bidirectional) calculation needed;
+# in 'sequential' mode the heat balance does not close by about 1 % in this example.
+pps.pipeflow(net, mode='bidirectional')
+
+# Check: heat balance (source = consumers + pipe losses)
+# Note added in translation (tested 27 Nov 2026): in pandapipes 0.18 t_to_k is the mixed temperature of the
+# end junction; where streams of different temperature meet, use t_outlet_k instead (see section 2.6).
+rp = net.res_pipe
+cp = net.fluid.get_heat_capacity((rp['t_from_k'] + rp['t_to_k']) / 2)     # J/(kg K)
+q_pipe = (rp['mdot_from_kg_per_s'].abs() * cp * (rp['t_from_k'] - rp['t_to_k'])).sum() / 1e3
+q_source = net.res_circ_pump_pressure['qext_w'].abs().iloc[0] / 1e3
+q_cons = sum(heat_demand_w.values()) / 1e3
+print('Source: %.1f kW | consumers: %.1f kW | pipe losses: %.1f kW (%.1f %%)'
+      % (q_source, q_cons, q_pipe, 100 * q_pipe / q_source))
+print('Heat balance closing error: %.2f %%' % (100 * (q_source - q_cons - q_pipe) / q_source))
+print('Return temperature at the plant: %.1f C'
+      % (net.res_junction.at[jr[0], 't_k'] - 273.15))
+pf = rp[['v_mean_m_per_s', 'mdot_from_kg_per_s']].copy()
+pf['dp_Pa_per_m'] = (rp['p_from_bar'] - rp['p_to_bar']).abs() * 1e5 / (net.pipe['length_km'] * 1e3)
+print(pf.round(2))
+</code></pre>
+<div class="prose"><p><b>Output of the test run</b> (pandapipes also prints a warning if numba is not installed; it only affects speed):</p></div>
+<pre><code>Source: 1223.3 kW | consumers: 1200.0 kW | pipe losses: 22.3 kW (1.8 %)
+Heat balance closing error: 0.09 %
+Return temperature at the plant: 54.8 C
+   v_mean_m_per_s  mdot_from_kg_per_s  dp_Pa_per_m
+0            0.49                8.28        11.78
+1            0.48                8.28        11.66
+2            0.27                2.08         6.32
+3            0.27                2.08         6.35
+4            0.71                3.45        54.76
+5            0.70                3.45        54.30</code></pre>
+<figure>
+<svg viewBox="0 0 700 250" role="img" aria-labelledby="fw52t">
+<title id="fw52t">The sample network with the pandapipes results: flows, velocities, pressure losses and temperatures</title>
+<g font-size="12">
+<rect x="15" y="80" width="100" height="70" rx="7" class="fi-copper-soft st-line" stroke-width="1.5"/><text x="65" y="105" text-anchor="middle" class="svgtext" font-weight="600">Plant</text><text x="65" y="123" text-anchor="middle" class="svgmuted" font-size="11">1223.3 kW</text><text x="65" y="139" text-anchor="middle" class="svgmuted" font-size="11">90 → 54.8 °C</text>
+<path d="M115 115 H300" class="st-copper" stroke-width="5"/>
+<text x="207" y="100" text-anchor="middle" class="svgtext" font-size="11.5">trunk 500 m DN150</text><text x="207" y="140" text-anchor="middle" class="svgmuted" font-size="11">8.28 kg/s · 0.49 m/s · 11.8 Pa/m</text>
+<circle cx="310" cy="115" r="10" class="fi-surface2 st-ink" stroke-width="1.5"/>
+<rect x="270" y="165" width="80" height="36" rx="5" class="fi-surface2 st-line" stroke-width="1.5"/><text x="310" y="187" text-anchor="middle" class="svgtext" font-size="11">400 kW</text><path d="M310 125 V165" class="st-ink" stroke-width="1.5"/>
+<path d="M318 108 L470 50" class="st-copper" stroke-width="4"/><path d="M318 122 L470 180" class="st-copper" stroke-width="4"/>
+<text x="400" y="62" text-anchor="middle" class="svgtext" font-size="11.5" transform="rotate(-21 400 62)">A: 200 m DN100</text>
+<text x="415" y="175" text-anchor="middle" class="svgtext" font-size="11.5" transform="rotate(21 415 175)">B: 300 m DN80</text>
+<rect x="470" y="30" width="215" height="52" rx="6" class="fi-surface2 st-line" stroke-width="1.5"/><rect x="470" y="155" width="215" height="52" rx="6" class="fi-surface2 st-line" stroke-width="1.5"/>
+<g class="svgtext" font-size="11.5"><text x="480" y="50">Consumer A: 300 kW, 89.44 °C in</text><text x="480" y="70" class="svgmuted">2.08 kg/s · 0.27 m/s · 6.3 Pa/m</text>
+<text x="480" y="175">Consumer B: 500 kW, 89.52 °C in</text><text x="480" y="195" class="svgmuted">3.45 kg/s · 0.71 m/s · 54.8 Pa/m</text></g>
+<text x="350" y="235" text-anchor="middle" class="svgmuted" font-size="11.5">Return pipes mirror the supply pipes; all consumers return at 55 °C.</text>
+</g>
+</svg>
+<figcaption>Figure W5.8 The sample network with its pandapipes results (supply side). Pipe losses: 23.3 kW, 1.9 % of the source, by the corrected check of section 2.6. All velocities and specific pressure losses are well below the rules of thumb in the note of section 2.3. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+<div class="prose">
+<p><b>Corrected heat-balance check.</b> Add these lines after the script (section 2.6): they use each pipe’s own outlet temperature and close the balance to 0.002 % in this case and to 0.005 % when consumer B returns 10 K too warm.</p>
+</div>
+<pre><code>cp_out = net.fluid.get_heat_capacity((rp['t_from_k'] + rp['t_outlet_k']) / 2)
+q_pipe_out = (rp['mdot_from_kg_per_s'].abs() * cp_out * (rp['t_from_k'] - rp['t_outlet_k'])).sum() / 1e3
+print('Pipe losses (outlet temperatures): %.1f kW, closing error %.3f %%'
+      % (q_pipe_out, 100 * (q_source - q_cons - q_pipe_out) / q_source))
+# test run: Pipe losses (outlet temperatures): 23.3 kW, closing error 0.002 %</code></pre>
+</section>
+
+<section class="msec" data-sec="exercises" data-title="Exercises">
+<h2><span class="secno">5</span>In-browser exercises</h2>
+<p>Five exercises that rebuild what pandapipes computes, one relation at a time: the heat-flow equation, the friction loss, the temperature drop along a pipe, the effect of the temperature level and the heat balance. The setup holds the network of sample code 4, water properties taken from pandapipes and its results for comparison. <button class="btn" type="button" data-toggle="gen-w5">Show the network data</button> <span class="tag illus">Illustrative</span></p>
+<pre id="gen-w5" hidden></pre>
+<script type="text/x-python" id="setup-w5">
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# Network of sample code 4: pipes 0..5 = trunk supply, trunk return, A supply, A return, B supply, B return
+LENGTH_M = np.array([500, 500, 200, 200, 300, 300], dtype=float)
+D_M = np.array([0.150, 0.150, 0.100, 0.100, 0.080, 0.080])
+K_M = 0.05e-3                          # roughness
+U_W_M2K = 0.5                          # heat transfer coefficient, related to D (no outer diameter given)
+T_GROUND = 10.0                        # degC
+DEMAND_W = np.array([400e3, 300e3, 500e3])     # consumers at Junction, A, B
+T_SUPPLY, T_RETURN = 90.0, 55.0
+
+# Water properties used by pandapipes (degC -> value); interpolate in between
+_T = np.arange(10, 101, 10)
+_RHO = np.array([999.7, 998.2, 995.6, 992.2, 988.0, 983.1, 977.7, 971.7, 965.2, 958.4])        # kg/m3
+_CP = np.array([4195.3, 4184.3, 4180.1, 4179.6, 4181.6, 4185.2, 4190.3, 4197.0, 4205.4, 4213.8])  # J/(kg K)
+_MU = np.array([1.301e-3, 9.9864e-4, 7.9566e-4, 6.5129e-4, 5.4571e-4, 4.6598e-4, 4.0322e-4,
+                3.5337e-4, 3.1446e-4, 2.7846e-4])                                             # Pa s
+def rho(t): return np.interp(t, _T, _RHO)
+def cp(t): return np.interp(t, _T, _CP)
+def mu(t): return np.interp(t, _T, _MU)
+
+# pandapipes 0.18 results of the worked example (pipes in the order 0..5: trunk S, trunk R, A S, A R, B S, B R)
+PP = dict(
+    mdot=np.array([8.2758, 8.2758, 2.0767, 2.0767, 3.4531, 3.4531]),
+    v=np.array([0.4852, 0.4751, 0.2739, 0.2683, 0.7116, 0.697]),
+    dp=np.array([11.781, 11.665, 6.319, 6.351, 54.764, 54.295]),
+    t_from=np.array([90, 54.91, 89.73, 55, 89.73, 55]),
+    t_to=np.array([89.73, 54.758, 89.443, 54.91, 89.523, 54.91]),
+    t_out=np.array([89.73, 54.758, 89.443, 54.838, 89.523, 54.883]),
+    lam=np.array([0.01555, 0.01573, 0.01745, 0.01791, 0.01792, 0.01814]),
+    re=np.array([223046, 139338, 83688, 52516, 174026, 109191]),
+    cons_mdot=np.array([2.746, 2.0767, 3.4531]), cons_t_in=np.array([89.73, 89.443, 89.523]),
+    q_source_kw=1223.321, t_return_plant=54.758)
+PP_LOW = dict(
+    mdot=np.array([9.6472, 9.6472, 2.4186, 2.4186, 4.0239, 4.0239]),
+    v=np.array([0.5584, 0.5502, 0.3149, 0.3104, 0.8187, 0.8069]),
+    dp=np.array([15.834, 15.797, 8.5, 8.623, 73.574, 73.507]),
+    t_from=np.array([70, 39.949, 69.825, 40, 69.825, 40]),
+    t_to=np.array([69.825, 39.861, 69.64, 39.949, 69.692, 39.949]),
+    t_out=np.array([69.825, 39.861, 69.64, 39.907, 69.692, 39.933]),
+    cons_mdot=np.array([3.2047, 2.4186, 4.0239]), cons_t_in=np.array([69.825, 69.64, 69.692]),
+    q_source_kw=1216.795, t_return_plant=39.861)
+PP_BAD = dict(
+    mdot=np.array([9.6567, 9.6567, 2.0744, 2.0744, 4.8394, 4.8394]),
+    v=np.array([0.5661, 0.5558, 0.2736, 0.268, 0.9973, 0.9819]),
+    dp=np.array([15.998, 15.827, 6.306, 6.337, 106.931, 105.86]),
+    t_from=np.array([90, 59.927, 89.768, 55, 89.768, 65]),
+    t_to=np.array([89.768, 59.781, 89.481, 59.927, 89.621, 59.927]),
+    t_out=np.array([89.768, 59.781, 89.481, 54.837, 89.621, 64.898]),
+    cons_mdot=np.array([2.743, 2.0744, 4.8394]), cons_t_in=np.array([89.768, 89.481, 89.621]),
+    q_source_kw=1224.237, t_return_plant=59.781)
+</script>
+
+<div class="runner" data-runner="exercise" data-id="w5-e1" data-setup="setup-w5">
+<div class="runner-head"><h3>Exercise W5.1 Mass flows and velocities from Q = ṁ·cp·ΔT</h3></div>
+<div class="ex-prompt"><p>Compute <code>m_cons</code>, the mass flow of the three consumers (kg/s), from their demand, the supply temperature that reaches them (<code>PP["cons_t_in"]</code>) and the 55 °C return, with <i>c</i><sub>p</sub> at the mean temperature. Then <code>m_pipe</code> for the three supply pipes (trunk = all three consumers, A, B) and <code>v_pipe</code>, the mean velocity (m/s) with the density at the pipe’s supply temperature. Compare with pandapipes (<code>PP["cons_mdot"]</code>, <code>PP["v"][[0, 2, 4]]</code>). Finally <code>m_low</code>: the consumer mass flows at 70/40 °C (use <code>PP_LOW["cons_t_in"]</code>).</p></div>
+<div class="ex-hint">ṁ = Q / (c<sub>p</sub> · (T<sub>in</sub> − T<sub>ret</sub>)), <code>cp((t_in + 55) / 2)</code>. Velocity v = ṁ / (ρ · π D² / 4). The supply pipes are 0, 2, 4 in the arrays.</div>
+<script type="text/x-python" data-role="starter">
+m_cons = None
+m_pipe = None      # trunk, A, B supply pipes
+v_pipe = None
+m_low = None
+print(m_cons, m_pipe, v_pipe, m_low)
+</script>
+<script type="text/x-python" data-role="test">
+assert m_cons is not None and np.allclose(m_cons, PP["cons_mdot"], rtol=2e-3), "Consumer mass flows differ from pandapipes by more than 0.2 %."
+assert np.allclose(m_pipe, [m_cons.sum(), m_cons[1], m_cons[2]]), "Trunk = all three consumers; A and B their own flow."
+assert np.allclose(v_pipe, PP["v"][[0, 2, 4]], rtol=5e-3), "Velocities differ: v = m / (rho * pi * D^2 / 4)."
+assert m_low is not None and np.allclose(m_low, PP_LOW["cons_mdot"], rtol=2e-3), "70/40 mass flows differ from pandapipes."
+</script>
+<script type="text/x-python" data-role="solution">
+t_in = PP["cons_t_in"]
+m_cons = DEMAND_W / (cp((t_in + T_RETURN) / 2) * (t_in - T_RETURN))
+m_pipe = np.array([m_cons.sum(), m_cons[1], m_cons[2]])
+d_sup = D_M[[0, 2, 4]]
+t_sup = PP["t_from"][[0, 2, 4]]
+v_pipe = m_pipe / (rho(t_sup) * np.pi * d_sup ** 2 / 4)
+t_low = PP_LOW["cons_t_in"]
+m_low = DEMAND_W / (cp((t_low + 40) / 2) * (t_low - 40))
+print(pd.DataFrame({"m 90/55 [kg/s]": m_cons, "pandapipes": PP["cons_mdot"], "m 70/40 [kg/s]": m_low},
+                   index=["Junction", "A", "B"]).round(3))
+print(pd.DataFrame({"v [m/s]": v_pipe, "pandapipes": PP["v"][[0, 2, 4]]}, index=["trunk", "A", "B"]).round(3))
+print(f"Lower temperature level: {m_low.sum() / m_cons.sum() - 1:+.1%} mass flow for the same heat")
+</script>
+</div>
+
+<div class="runner" data-runner="exercise" data-id="w5-e2" data-setup="setup-w5">
+<div class="runner-head"><h3>Exercise W5.2 Friction factor and specific pressure loss</h3></div>
+<div class="ex-prompt"><p>For all six pipes compute the Reynolds number <code>re</code> (with <code>PP["mdot"]</code>, the mean pipe temperature and <code>mu</code>), two friction factors and the specific pressure loss Δp/L = λ/D · ρv²/2 in Pa/m: <code>lam_pp</code>, the pandapipes default (64/Re plus the fully rough Nikuradse value 1/(−2·log<sub>10</sub>(k/(3.71·D)))²), and <code>lam_cb</code> from the Colebrook–White equation (iterate). Store <code>dp_pp</code> and <code>dp_cb</code>, compare <code>dp_pp</code> with <code>PP["dp"]</code>, and report by how much Colebrook raises the loss.</p></div>
+<div class="ex-hint">Re = ρ v D / μ = 4 ṁ / (π D μ). Colebrook: 1/√λ = −2 log<sub>10</sub>(k/(3.71 D) + 2.51/(Re √λ)); start with λ = 0.02 and repeat 20 times. Velocity v = ṁ/(ρ A).</div>
+<script type="text/x-python" data-role="starter">
+re = lam_pp = lam_cb = dp_pp = dp_cb = None
+print(re, lam_pp, lam_cb, dp_pp, dp_cb)
+</script>
+<script type="text/x-python" data-role="test">
+assert re is not None and np.allclose(re, PP["re"], rtol=0.01), "Reynolds numbers differ from pandapipes by more than 1 %."
+assert np.allclose(lam_pp, PP["lam"], rtol=0.01), "lam_pp: 64/Re + 1/(-2 log10(k/(3.71 D)))^2."
+_lc = np.full(6, 0.02)
+for _ in range(30):
+    _lc = (1 / (-2 * np.log10(K_M / (3.71 * D_M) + 2.51 / (re * np.sqrt(_lc))))) ** 2
+assert np.allclose(lam_cb, _lc, rtol=1e-4), "lam_cb: iterate the Colebrook-White equation."
+assert np.allclose(dp_pp, PP["dp"], rtol=0.02), "dp_pp should match pandapipes within 2 %."
+assert np.all(dp_cb > dp_pp), "Colebrook gives a higher loss than the default in this flow regime."
+</script>
+<script type="text/x-python" data-role="solution">
+t_mean = (PP["t_from"] + PP["t_out"]) / 2
+m = PP["mdot"]
+area = np.pi * D_M ** 2 / 4
+v = m / (rho(t_mean) * area)
+re = 4 * m / (np.pi * D_M * mu(t_mean))
+lam_pp = 64 / re + 1 / (-2 * np.log10(K_M / (3.71 * D_M))) ** 2
+lam_cb = np.full(6, 0.02)
+for _ in range(30):
+    lam_cb = (1 / (-2 * np.log10(K_M / (3.71 * D_M) + 2.51 / (re * np.sqrt(lam_cb))))) ** 2
+dp_pp = lam_pp / D_M * rho(t_mean) * v ** 2 / 2
+dp_cb = lam_cb / D_M * rho(t_mean) * v ** 2 / 2
+tab = pd.DataFrame({"Re": re, "lambda default": lam_pp, "lambda Colebrook": lam_cb,
+                    "dp/L default [Pa/m]": dp_pp, "pandapipes": PP["dp"], "dp/L Colebrook": dp_cb},
+                   index=["trunk S", "trunk R", "A S", "A R", "B S", "B R"])
+print(tab.round({"Re": 0, "lambda default": 4, "lambda Colebrook": 4, "dp/L default [Pa/m]": 1, "pandapipes": 1, "dp/L Colebrook": 1}).to_string())
+print(f"Colebrook raises the specific loss by {np.min(dp_cb / dp_pp - 1):.0%} to {np.max(dp_cb / dp_pp - 1):.0%}")
+</script>
+</div>
+
+<div class="runner" data-runner="exercise" data-id="w5-e3" data-setup="setup-w5">
+<div class="runner-head"><h3>Exercise W5.3 Temperature drop along a pipe and U from a catalogue</h3></div>
+<div class="ex-prompt"><p>Write <code>t_outlet(t_in, m, d, length, u=U_W_M2K)</code> for a buried pipe: T<sub>out</sub> = T<sub>g</sub> + (T<sub>in</sub> − T<sub>g</sub>)·exp(−U·π·D·L / (ṁ·c<sub>p</sub>)). Apply it to the three supply pipes (inlet temperatures and flows from <code>PP</code>) and store <code>t_out_sup</code>; compare with <code>PP["t_out"][[0, 2, 4]]</code>. Then compute <code>q_per_m</code>, the heat loss in W/m of the trunk supply pipe at its inlet. Finally, back-calculate <code>u_cat</code>: a catalogue states a loss of 18 W/m for a single DN150 supply pipe at 80 °C water and 10 °C ground <span class="tag illus">Illustrative</span>; which U (W/m²K, related to the 0.15 m inner diameter, as in the sample code) reproduces it?</p></div>
+<div class="ex-hint">The heat loss per metre is q = U·π·D·(T − T<sub>g</sub>), so U = q / (π·D·ΔT). Use c<sub>p</sub> at the inlet temperature; the drop is small, so the choice barely matters.</div>
+<script type="text/x-python" data-role="starter">
+def t_outlet(t_in, m, d, length, u=U_W_M2K):
+    # TODO
+    return t_in
+
+t_out_sup = None
+q_per_m = None
+u_cat = None
+print(t_out_sup, q_per_m, u_cat)
+</script>
+<script type="text/x-python" data-role="test">
+assert abs(t_outlet(90, 8.0, 0.15, 500) - (10 + 80 * np.exp(-0.5 * np.pi * 0.15 * 500 / (8.0 * cp(90))))) < 1e-3, "t_outlet: exponential decay towards the ground temperature."
+assert t_out_sup is not None and np.allclose(t_out_sup, PP["t_out"][[0, 2, 4]], atol=0.005), "Supply outlet temperatures differ from pandapipes."
+assert abs(q_per_m - 0.5 * np.pi * 0.15 * 80) < 1e-6, "q_per_m = U * pi * D * (90 - 10)."
+assert abs(u_cat - 18 / (np.pi * 0.15 * 70)) < 1e-6, "u_cat = 18 W/m / (pi * 0.15 m * 70 K)."
+</script>
+<script type="text/x-python" data-role="solution">
+def t_outlet(t_in, m, d, length, u=U_W_M2K):
+    return T_GROUND + (t_in - T_GROUND) * np.exp(-u * np.pi * d * length / (m * cp(t_in)))
+
+idx = [0, 2, 4]
+t_out_sup = np.array([t_outlet(PP["t_from"][i], PP["mdot"][i], D_M[i], LENGTH_M[i]) for i in idx])
+q_per_m = U_W_M2K * np.pi * D_M[0] * (PP["t_from"][0] - T_GROUND)
+u_cat = 18 / (np.pi * 0.15 * (80 - T_GROUND))
+print("Outlet temperatures:", t_out_sup.round(3), " pandapipes:", PP["t_out"][idx])
+print(f"Trunk supply loss at the inlet: {q_per_m:.1f} W/m; catalogue example -> U = {u_cat:.3f} W/(m2 K)")
+
+x = np.linspace(0, 5000, 101)
+plt.figure(figsize=(7.5, 3.2))
+for m_, lab in [(PP["mdot"][0], "design flow"), (PP["mdot"][0] / 4, "quarter flow (summer)")]:
+    plt.plot(x, t_outlet(90, m_, 0.15, x), label=lab)
+plt.xlabel("distance [m]"); plt.ylabel("water temperature [degC]"); plt.legend()
+plt.title("Supply temperature along a DN150 pipe, U = 0.5 W/(m2 K)"); plt.tight_layout()
+</script>
+</div>
+
+<div class="runner" data-runner="exercise" data-id="w5-e4" data-setup="setup-w5">
+<div class="runner-head"><h3>Exercise W5.4 Two temperature levels for the same heat</h3></div>
+<div class="ex-prompt"><p>The plan’s mini-project compares 90/60 °C with 70/40 °C. Using the pandapipes results for 90/55 (<code>PP</code>) and 70/40 (<code>PP_LOW</code>), build a DataFrame <code>cmp</code> with index <code>["90/55", "70/40"]</code> and columns <code>trunk_mdot</code> (kg/s), <code>trunk_v</code> (m/s), <code>max_dp</code> (Pa/m, largest of the six pipes), <code>loss_kw</code> (pipe heat loss = source − 1200 kW) and <code>loss_pct</code> (loss / source, %). Then estimate the hydraulic pumping power <code>pump_kw</code> for each case as V̇ · Δp<sub>circuit</sub>, where Δp<sub>circuit</sub> is the pressure loss along the longest path (trunk supply + B supply + B return + trunk return, in Pa) and V̇ the trunk volume flow at the return temperature.</p></div>
+<div class="ex-hint">Pressure loss of a pipe = <code>dp</code> (Pa/m) × length. Longest path: pipes 0, 4, 5, 1. V̇ = ṁ / ρ(T<sub>return</sub>). The consumer’s own pressure drop is not part of this estimate.</div>
+<script type="text/x-python" data-role="starter">
+cmp = None
+print(cmp)
+</script>
+<script type="text/x-python" data-role="test">
+assert isinstance(cmp, pd.DataFrame) and list(cmp.index) == ["90/55", "70/40"], "cmp: index ['90/55', '70/40']."
+for _c in ["trunk_mdot", "trunk_v", "max_dp", "loss_kw", "loss_pct", "pump_kw"]:
+    assert _c in cmp.columns, f"Missing column {_c}."
+assert abs(cmp.loc["70/40", "trunk_mdot"] - PP_LOW["mdot"][0]) < 1e-9 and abs(cmp.loc["90/55", "max_dp"] - PP["dp"].max()) < 1e-9, "Take the values from PP and PP_LOW."
+assert abs(cmp.loc["90/55", "loss_kw"] - (PP["q_source_kw"] - 1200)) < 1e-9, "loss_kw = source - 1200 kW."
+_path = [0, 4, 5, 1]
+_pk = PP_LOW["mdot"][0] / rho(40) * (PP_LOW["dp"][_path] * LENGTH_M[_path]).sum() / 1000
+assert abs(cmp.loc["70/40", "pump_kw"] - _pk) < 0.01 * _pk, "pump_kw = V_dot * dp along pipes 0, 4, 5, 1, in kW."
+assert cmp.loc["70/40", "pump_kw"] > cmp.loc["90/55", "pump_kw"] and cmp.loc["70/40", "loss_kw"] < cmp.loc["90/55", "loss_kw"], "Lower temperature: more pumping, less heat loss."
+</script>
+<script type="text/x-python" data-role="solution">
+path = [0, 4, 5, 1]
+rows = {}
+for name, r, t_ret in [("90/55", PP, 55.0), ("70/40", PP_LOW, 40.0)]:
+    loss = r["q_source_kw"] - DEMAND_W.sum() / 1000
+    dp_circuit = (r["dp"][path] * LENGTH_M[path]).sum()          # Pa
+    vdot = r["mdot"][0] / rho(t_ret)                              # m3/s
+    rows[name] = {"trunk_mdot": r["mdot"][0], "trunk_v": r["v"][0], "max_dp": r["dp"].max(),
+                  "loss_kw": loss, "loss_pct": 100 * loss / r["q_source_kw"], "pump_kw": vdot * dp_circuit / 1000}
+cmp = pd.DataFrame(rows).T
+print(cmp.round(3))
+print(f"70/40 vs 90/55: mass flow {cmp.loc['70/40','trunk_mdot'] / cmp.loc['90/55','trunk_mdot'] - 1:+.0%}, "
+      f"pumping {cmp.loc['70/40','pump_kw'] / cmp.loc['90/55','pump_kw'] - 1:+.0%}, heat loss {cmp.loc['70/40','loss_kw'] / cmp.loc['90/55','loss_kw'] - 1:+.0%}")
+</script>
+</div>
+
+<div class="runner" data-runner="exercise" data-id="w5-e5" data-setup="setup-w5">
+<div class="runner-head"><h3>Exercise W5.5 The heat balance, and a badly adjusted substation</h3></div>
+<div class="ex-prompt"><p><code>PP_BAD</code> holds the pandapipes result when consumer B returns at 65 °C instead of 55 °C. Write <code>pipe_loss_kw(r, use_outlet)</code> that sums ṁ·c<sub>p</sub>·(T<sub>from</sub> − T<sub>end</sub>) over the six pipes, where T<sub>end</sub> is either <code>r["t_to"]</code> (as in the plan’s check) or <code>r["t_out"]</code> (the temperature at the pipe’s own outlet). Compute the closing error of the balance source − consumers − pipes (in % of the source) for both choices and both cases: a DataFrame <code>bal</code> with index <code>["base", "bad"]</code> and columns <code>err_t_to</code>, <code>err_t_out</code>. Then compute the effect of the bad substation: <code>effect</code>, a dict with the relative change of consumer B’s mass flow, of the specific pressure loss in pipe B supply, and the change of the return temperature at the plant (K).</p></div>
+<div class="ex-hint"><code>t_to</code> is the temperature of the junction at the end of the pipe, after the streams that meet there have mixed; <code>t_out</code> is the water leaving that pipe. Use c<sub>p</sub> at the pipe’s mean temperature.</div>
+<script type="text/x-python" data-role="starter">
+def pipe_loss_kw(r, use_outlet):
+    # TODO
+    return 0.0
+
+bal = None
+effect = None
+print(bal); print(effect)
+</script>
+<script type="text/x-python" data-role="test">
+assert isinstance(bal, pd.DataFrame) and list(bal.index) == ["base", "bad"], "bal: index ['base', 'bad']."
+assert abs(bal.loc["base", "err_t_out"]) < 0.05 and abs(bal.loc["bad", "err_t_out"]) < 0.05, "With the pipe outlet temperature the balance should close within 0.05 %."
+assert abs(bal.loc["bad", "err_t_to"]) > 3, "With the mixed junction temperature the bad case should show an error of several per cent."
+assert effect is not None and abs(effect["mdot_B"] - (PP_BAD["cons_mdot"][2] / PP["cons_mdot"][2] - 1)) < 1e-9, "effect['mdot_B']: relative change of consumer B's mass flow."
+assert abs(effect["dp_B"] - (PP_BAD["dp"][4] / PP["dp"][4] - 1)) < 1e-9, "effect['dp_B']: relative change of dp/L in pipe 4 (B supply)."
+assert abs(effect["t_return"] - (PP_BAD["t_return_plant"] - PP["t_return_plant"])) < 1e-9, "effect['t_return']: change of the plant return temperature in K."
+</script>
+<script type="text/x-python" data-role="solution">
+def pipe_loss_kw(r, use_outlet):
+    t_end = r["t_out"] if use_outlet else r["t_to"]
+    c = cp((r["t_from"] + t_end) / 2)
+    return (np.abs(r["mdot"]) * c * (r["t_from"] - t_end)).sum() / 1000
+
+rows = {}
+for name, r in [("base", PP), ("bad", PP_BAD)]:
+    q_s = r["q_source_kw"]
+    rows[name] = {f"err_{k}": 100 * (q_s - DEMAND_W.sum() / 1000 - pipe_loss_kw(r, k == "t_out")) / q_s
+                  for k in ["t_to", "t_out"]}
+bal = pd.DataFrame(rows).T
+print(bal.round(3))
+effect = {"mdot_B": PP_BAD["cons_mdot"][2] / PP["cons_mdot"][2] - 1,
+          "dp_B": PP_BAD["dp"][4] / PP["dp"][4] - 1,
+          "t_return": PP_BAD["t_return_plant"] - PP["t_return_plant"]}
+print(f"Consumer B +10 K return: mass flow {effect['mdot_B']:+.0%}, dp/L in its supply pipe {effect['dp_B']:+.0%}, "
+      f"plant return {effect['t_return']:+.1f} K")
+</script>
+</div>
+</section>
+
+<section class="msec" data-sec="project" data-title="Mini-project">
+<h2><span class="secno">6</span>Local mini-project: one network, two temperature levels</h2>
+<div class="prose">
+<p><span class="tag local">Local</span> From the plan: build a radial network with 5–10 heat consumers and calculate the same heat demand at two temperature levels (e.g. 90/60 °C and 70/40 °C): how do the mass flow, the velocity, the pressure drop, the pumping requirement and the relative heat loss change? Also examine what happens if one consumer’s return temperature is 10 K higher than designed (a badly adjusted substation).</p>
+<ol class="steps">
+  <li><b>Repository</b> <code>dh-network-pandapipes</code>, MIT licence, Python <code>.gitignore</code>; <code>environment.yml</code> from <code>grid</code>.</li>
+  <li><b>Network:</b> a plant, a trunk and branches to 5–10 consumers with realistic lengths and demands (for example a street of terraced houses and a school). Choose pipe diameters from a manufacturer’s series and take U from its W/m heat-loss table (record the table, the series and the date).</li>
+  <li><b>Function</b> <code>build_network(t_supply, t_return, overrides=None)</code> that returns a solved pandapipes network, so every case is one call.</li>
+  <li><b>Cases:</b> 90/60 °C and 70/40 °C at design load; the same at 30 % load (a mild day); 70/40 °C with one consumer returning at 50 °C.</li>
+  <li><b>Checks</b> in <code>tests/test_balance.py</code>: heat balance within 0.5 % using <code>t_outlet_k</code> (section 2.6); every pipe’s loss per metre within the manufacturer’s range; mass flows equal Q / (c<sub>p</sub>·ΔT) at every consumer.</li>
+  <li><b>Comparison table and figures:</b> trunk mass flow, highest velocity, highest specific pressure loss, pump hydraulic power, heat loss in kW and %, plant return temperature, for each case. Mark velocities and Pa/m against the named design rules (section 2.3).</li>
+  <li><b>Friction model:</b> repeat one case with <code>friction_model="colebrook"</code> and report the difference.</li>
+  <li><b>Hand-over to Week 6:</b> save the plant’s heat demand and return temperature per case; Week 6 needs them for the geothermal well and the heat dispatch.</li>
+</ol>
+</div>
+<div class="codeblock-head"><span class="cb-title">Suggested folder structure</span></div>
+<pre><code>dh-network-pandapipes/
+├── data/pipe_catalogue.csv    # diameters, U or W/m from a named manufacturer table, with date
+├── src/
+│   ├── network.py             # build_network(t_supply, t_return, overrides=None)
+│   ├── cases.py               # design load, part load, bad substation
+│   └── report.py              # comparison table, figures
+├── tests/test_balance.py      # heat balance with t_outlet_k, W/m range, Q = m cp dT
+├── notebooks/week5_analysis.ipynb
+├── figures/
+├── main.py
+├── environment.yml
+└── README.md</code></pre>
+</section>
+
+<section class="msec" data-sec="done" data-title="Definition of Done">
+<h2><span class="secno">7</span>Definition of Done</h2>
+<p>The plan’s “Done when…” items for Week 5. The week can be marked complete only when every item is ticked.</p>
+<ul class="dod" data-dod="week-5">
+  <li data-item="0"><input type="checkbox" id="dod-w5-0"><label for="dod-w5-0">The heat balance closes (source = consumers + pipe losses, within 0.5 %).</label></li>
+  <li data-item="1"><input type="checkbox" id="dod-w5-1"><label for="dod-w5-1">The order of magnitude of the pipe losses matches the manufacturer’s W/m data.</label></li>
+  <li data-item="2"><input type="checkbox" id="dod-w5-2"><label for="dod-w5-2">Velocities and specific pressure losses have been compared with a named design recommendation from the literature.</label></li>
+</ul>
+<div class="complete-bar" data-complete="week-5"></div>
+</section>
+
+<section class="msec" data-sec="videos" data-title="Videos">
+<h2><span class="secno">8</span>Videos and free resources</h2>
+<p class="src">No pandapipes video tutorial could be found; the notebooks below are the official learning material. The videos are short UK government explainers on heat network operation (Department for Energy Security and Net Zero), listed on GOV.UK; checked 27 Nov 2026. They follow UK practice (e.g. CIBSE CP1). Links open in a new tab.</p>
+<ul class="videos">
+  <li><a href="https://www.youtube.com/watch?v=qwYksk7v-5I" target="_blank" rel="noopener">Flow and return temperatures in heat networks</a><div class="vmeta">DESNZ heat network upskilling series (YouTube, linked from GOV.UK). Length: not verified, see YouTube.</div><p>Why a large ΔT and a low return temperature matter: sections 2.2 and 2.7 from the operator’s side.</p></li>
+  <li><a href="https://www.youtube.com/watch?v=hPbp_c6H-mo" target="_blank" rel="noopener">Pumps in heat networks</a><div class="vmeta">DESNZ heat network upskilling series (YouTube, linked from GOV.UK). Length: not verified, see YouTube.</div><p>Pump types and why flow and pressure follow network size and demand: background to the pumping estimate of Exercise W5.4.</p></li>
+  <li><a href="https://www.youtube.com/watch?v=40xzL8fn77I" target="_blank" rel="noopener">Insulation in heat networks</a><div class="vmeta">DESNZ heat network upskilling series (YouTube, linked from GOV.UK). Length: not verified, see YouTube.</div><p>Heat losses and insulation in practice: context for section 2.4 and the W/m check of the Definition of Done.</p></li>
+</ul>
+<h3>Free resources</h3>
+<ul>
+  <li>pandapipes tutorials named in the plan: <a href="https://nbviewer.org/github/e2nIEE/pandapipes/blob/master/tutorials/temperature_calculation.ipynb" target="_blank" rel="noopener">temperature calculation</a>, <a href="https://nbviewer.jupyter.org/github/e2nIEE/pandapipes/blob/v0.8.1/tutorials/circular_flow_in_a_district_heating_grid.ipynb" target="_blank" rel="noopener">circular flow in a district heating grid</a> (an older version; the current one is in the repository’s <code>tutorials</code> folder) and “Creating a heating network”; <a href="https://pandapipes.readthedocs.io" target="_blank" rel="noopener">pandapipes documentation</a>.</li>
+  <li><a href="https://tespy.readthedocs.io/en/main/basic_tutorials/district_heating.html" target="_blank" rel="noopener">TESPy: District Heating Network tutorial</a>: pipe sizing and part load with a thermodynamic model.</li>
+  <li><a href="https://online-learning.tudelft.nl/courses/decarbonization-of-heat-an-introduction-to-sustainable-heating-and-cooling-systems" target="_blank" rel="noopener">TU Delft: Decarbonization of Heat</a> (edX MOOC, free to audit according to course listings; check the current terms).</li>
+  <li>Design rules: <a href="https://energiforsk.se/media/30563/dimensionering-av-servisledningar-i-distributionssystem-energiforskrapport-2021-813.pdf" target="_blank" rel="noopener">Energiforsk 2021:813</a> (Swedish, English summary) and the <a href="https://nachhaltigwirtschaften.at/resources/iea_pdf/reports/iea_bioenergy_task32_cost_analysis_district_heating.pdf" target="_blank" rel="noopener">IEA Bioenergy Task 32 district heating cost analysis</a>.</li>
+</ul>
+</section>
+
+<section class="msec" data-sec="quiz" data-title="Quiz">
+<h2><span class="secno">9</span>Quiz</h2>
+<div class="quiz" data-quiz="week-5"></div>
+</section>
+
+<section class="msec" data-sec="career" data-title="Career relevance">
+<h2><span class="secno">10</span>Career relevance</h2>
+<div class="note bess"><p><b>Why it matters for BESS work.</b> District heating is where electricity-side flexibility meets cheap thermal storage. Knowing what a network can take (flows, temperatures, return quality) tells you how much a heat pump or an electric boiler can shift load, which is the heat-side counterpart of a battery. Week 6 compares the two in one model.</p></div>
+<figure>
+<svg viewBox="0 0 700 170" role="img" aria-labelledby="fw510t">
+<title id="fw510t">How Week 5 connects earlier and later modules</title>
+<g font-size="12.5">
+<g class="fi-surface2 st-line" stroke-width="1.5"><rect x="15" y="15" width="170" height="40" rx="6"/><rect x="15" y="65" width="170" height="40" rx="6"/><rect x="15" y="115" width="170" height="40" rx="6"/></g>
+<g class="svgtext" text-anchor="middle"><text x="100" y="40">Week 2: pandapower API</text><text x="100" y="90">Week 3: balances, checks</text><text x="100" y="140">audit practice: heat data</text></g>
+<rect x="255" y="55" width="190" height="60" rx="6" class="fi-copper-soft st-line" stroke-width="1.5"/>
+<text x="350" y="80" text-anchor="middle" class="svgtext" font-weight="600">Week 5</text><text x="350" y="98" text-anchor="middle" class="svgmuted">network hydraulics, losses</text>
+<g class="fi-surface2 st-line" stroke-width="1.5"><rect x="515" y="15" width="170" height="40" rx="6"/><rect x="515" y="65" width="170" height="40" rx="6"/><rect x="515" y="115" width="170" height="40" rx="6"/></g>
+<g class="svgtext" text-anchor="middle"><text x="600" y="40">Week 6: heat dispatch</text><text x="600" y="90">geothermal return temp.</text><text x="600" y="140">DH engineer roles</text></g>
+<g class="st-steel" stroke-width="2" fill="none"><path d="M185 35 L253 80"/><path d="M185 85 H253"/><path d="M185 135 L253 90"/><path d="M445 80 L513 35"/><path d="M445 85 H513"/><path d="M445 90 L513 135"/></g>
+</g>
+</svg>
+<figcaption>Figure W5.9 The return temperature computed here is the input that decides geothermal output in Week 6.</figcaption>
+</figure>
+<div class="prose">
+<p><b>CV keywords you can now honestly use:</b> district heating network modelling, pandapipes, hydraulic calculation, pressure loss (Darcy–Weisbach, Colebrook), heat loss calculation, low-temperature district heating (4GDH), return temperature optimisation, heat balance verification.</p>
+<p><b>Danish and Swedish focus.</b> District heating is a major part of heat supply in both countries, and low-temperature operation is an active topic there; a portfolio project that compares temperature levels and quantifies a badly adjusted substation speaks directly to that work.</p>
+<p><b>From your audit background:</b> energy audits of sites with district heating or their own hot-water networks deal with the same quantities: flow and return temperatures, pumping energy and pipe losses. The model gives you a quantitative way to show what a better return temperature is worth.</p>
+</div>
+</section>
+
+<section class="msec" data-sec="glossary" data-title="Glossary">
+<h2><span class="secno">11</span>Glossary</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>English</th><th>Magyar</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>District heating (DH)</td><td>távhő, távfűtés</td><td>Heat supplied to many buildings through a pipe network.</td></tr>
+<tr><td>Supply / return pipe</td><td>előremenő / visszatérő vezeték</td><td>Hot pipe to the consumers, cooled pipe back to the plant.</td></tr>
+<tr><td>Substation (heat interface unit)</td><td>hőközpont (hőfogadó állomás)</td><td>Heat exchanger and controls at the consumer.</td></tr>
+<tr><td>Temperature difference ΔT</td><td>hőfoklépcső (lehűlés)</td><td>Supply minus return temperature.</td></tr>
+<tr><td>Mass flow</td><td>tömegáram</td><td>kg of water per second.</td></tr>
+<tr><td>Circulation pump</td><td>keringtető szivattyú</td><td>Drives the water around the network.</td></tr>
+<tr><td>Pressure loss, specific pressure loss</td><td>nyomásveszteség, fajlagos nyomásesés</td><td>Pressure drop along a pipe; per metre in Pa/m.</td></tr>
+<tr><td>Friction factor</td><td>csősúrlódási tényező</td><td>λ in the Darcy–Weisbach equation.</td></tr>
+<tr><td>Roughness</td><td>érdesség</td><td>Height of the wall irregularities, mm.</td></tr>
+<tr><td>Reynolds number</td><td>Reynolds-szám</td><td>Ratio of inertial to viscous forces; turbulent above about 2300.</td></tr>
+<tr><td>Heat transfer coefficient U</td><td>hőátbocsátási tényező</td><td>Heat flow per m² and K through the pipe wall and insulation.</td></tr>
+<tr><td>Heat loss per metre</td><td>fajlagos hőveszteség</td><td>W/m lost by a pipe to the ground.</td></tr>
+<tr><td>Pre-insulated (bonded) pipe</td><td>előszigetelt (kötött) cső</td><td>Steel pipe with PUR foam and a PE casing.</td></tr>
+<tr><td>Heat balance</td><td>hőmérleg</td><td>Source heat = delivered heat + losses.</td></tr>
+<tr><td>Low-temperature district heating (4GDH)</td><td>alacsony hőmérsékletű (4. generációs) távhő</td><td>Networks with supply around 50–70 °C.</td></tr>
+</tbody></table></div>
+</section>
+</article>
+<!-- ============ WEEK 6 GEOTHERMAL AND DH DISPATCH ============ -->
+<article class="view module" id="view-week-6" data-view="week-6" data-title="Week 6 – Geothermal heat source and DH dispatch">
+<header class="modhead">
+  <div class="kicker">Week 6 · module</div>
+  <h1>Geothermal heat source and district heating dispatch: GEOPHIRES-X and PyPSA</h1>
+  <div class="facts"><span><b>Time:</b> 8–10 h</span><span><b>Environment:</b> <code>optim</code> (PyPSA 1.4, highspy, GEOPHIRES-X 3.21)</span><span><b>Runs:</b> <span class="tag browser">exercises in browser (scipy linprog)</span> <span class="tag local">GEOPHIRES-X and PyPSA locally</span></span><span><b>Prerequisites:</b> Week 4 (PyPSA), Week 5 (network temperatures); E1 for LCOH</span></div>
+</header>
+<nav class="secnav" aria-label="Sections of this module"></nav>
+
+<section class="msec" data-sec="objectives" data-title="Objectives">
+<h2><span class="secno">1</span>Objectives</h2>
+<div class="prose">
+<p>The plan’s goal for the last week: estimate the heat output and the levelised cost of heat (LCOH) of a geothermal doublet (a production and a reinjection well), then fit the geothermal source into the hourly dispatch of a district heating system next to a gas boiler, a heat pump and a heat storage.</p>
+<p>By the end of the week you can:</p>
+<ul>
+  <li>explain the geothermal basics: gradient, bottom-hole temperature, production and reinjection temperature, thermal drawdown, and Q = ṁ·c<sub>p</sub>·(T<sub>out</sub> − T<sub>reinj</sub>);</li>
+  <li>run GEOPHIRES-X from Python for direct-use heat and read its outputs (average net heat, production temperature, LCOH in USD/MMBTU, 1 MMBTU = 0.293 MWh);</li>
+  <li>build a PyPSA heat system: a heat bus, a heat pump as a Link with a time-varying COP, a thermal Store with standing loss, a gas boiler with marginal cost = gas price / efficiency;</li>
+  <li>tell apart the LCOH, which includes investment, from the variable costs that set the dispatch;</li>
+  <li>close the heat balance of the schedule and show how the Week 5 return temperature changes the geothermal output.</li>
+</ul>
+<p><b>Plan’s mini-project:</b> a Hungarian area from the OGRe portal, GEOPHIRES-X for several reinjection temperatures, then a winter and a transitional week of dispatch on the Week 5 heat demand.</p>
+<p><b>Estimated time:</b> 8–10 hours: theory and figures 2 h, worked example 1.5 h, five browser exercises 2 h, mini-project 3–4 h.</p>
+</div>
+<div class="note bess"><p><b>Why it matters for BESS work.</b> From the plan: this week compares the flexibility value of electrical and thermal storage in one modelling framework. The heat pump couples the two markets; the heat store shifts cheap midday electricity into the evening, the job a battery does on the power side (Exercise W6.5).</p></div>
+<div class="note"><p><b>What runs where.</b> GEOPHIRES-X and PyPSA run locally in the <code>optim</code> environment. The browser exercises use the GEOPHIRES-X and PyPSA results of the worked example and rebuild the dispatch LP with <code>scipy.optimize.linprog</code>. All costs are <span class="tag illus">Illustrative</span>: GEOPHIRES-X’s built-in cost correlations are not Hungarian data.</p></div>
+</section>
+
+<section class="msec" data-sec="theory" data-title="Theory">
+<h2><span class="secno">2</span>Theory</h2>
+<div class="prose">
+<h3>2.1 The geothermal doublet</h3>
+<p>A hydrothermal doublet produces hot water from a permeable reservoir through one well and reinjects the cooled water through a second well a few hundred metres to a few kilometres away, which keeps the reservoir pressure up and disposes of the mineral-rich water. The heat delivered depends on the flow and on how far the water is cooled before reinjection, which is where the district heating network’s return temperature (Week 5) enters directly.</p>
+</div>
+<div class="formula">T_reservoir ≈ T_surface + gradient · depth &nbsp;&nbsp;(e.g. 11 °C + 45 °C/km · 2 km ≈ 101 °C)<br>Q = ṁ · c_p · (T_production − T_reinjection) · η_end-use<span class="fnote">Sample code 5: 40 kg/s, 2 km, 45 °C/km, reinjection at 40 °C, end-use efficiency 0.9. GEOPHIRES-X reports 95.5 °C average production temperature (the water cools on its way up) and 8.28 MW average net heat; the hand formula gives 8.37 MW, 1.1 % more, since it ignores the pumping (Exercise W6.1).</span></div>
+<figure>
+<svg viewBox="0 0 700 290" role="img" aria-labelledby="fw61t">
+<title id="fw61t">Geothermal doublet: production and injection wells, reservoir and heat exchanger to the district heating network</title>
+<g font-size="12">
+<rect x="0" y="60" width="700" height="4" class="fi-steel-soft"/>
+<text x="20" y="52" class="svgmuted" font-size="11">surface, 11 °C</text>
+<rect x="60" y="215" width="580" height="50" rx="6" class="fi-copper-soft st-line" stroke-width="1.2"/>
+<text x="350" y="245" text-anchor="middle" class="svgtext">reservoir at about 2 km, ~100 °C (gradient 45 °C/km)</text>
+<path d="M200 64 V215" class="st-copper" stroke-width="6"/><path d="M500 64 V215" class="st-steel" stroke-width="6"/>
+<text x="190" y="140" text-anchor="end" class="svgtext" font-size="11.5">production well</text><text x="190" y="156" text-anchor="end" class="svgmuted" font-size="11">40 kg/s, 95.5 °C at the top</text>
+<text x="510" y="140" class="svgtext" font-size="11.5">injection well</text><text x="510" y="156" class="svgmuted" font-size="11">40 °C back into the reservoir</text>
+<rect x="290" y="14" width="120" height="40" rx="6" class="fi-surface2 st-line" stroke-width="1.5"/><text x="350" y="38" text-anchor="middle" class="svgtext">heat exchanger</text>
+<g class="st-ink" stroke-width="2" fill="none"><path d="M200 64 V34 H290"/><path d="M410 34 H500 V64"/></g>
+<g class="st-ink" stroke-width="1.5" fill="none" stroke-dasharray="4 3"><path d="M350 14 V2"/></g>
+<text x="420" y="12" class="svgmuted" font-size="11">to the district heating network: 8.28 MW</text>
+<path d="M240 200 C300 180 400 180 460 200" class="st-muted" stroke-width="1.5" fill="none" stroke-dasharray="4 3"/>
+<text x="350" y="172" text-anchor="middle" class="svgmuted" font-size="11">cooled zone grows over the lifetime (thermal drawdown)</text>
+</g>
+</svg>
+<figcaption>Figure W6.1 The doublet of sample code 5. Each kelvin of colder reinjection water adds about 0.15 MW here; the reinjection temperature is set by the network’s return temperature. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.2 GEOPHIRES-X</h3>
+<p>GEOPHIRES-X is an open-source techno-economic simulator for geothermal systems, originally developed at the US national laboratory formerly called NREL (MIT licence; version 3.21.0 tag on GitHub). It couples a reservoir model, wellbore heat losses, surface equipment and an economic model, and reports for direct-use heat (<code>End-Use Option 2</code>) the average net heat production, the production temperature over the lifetime and the LCOH. The plan installs it from a fixed GitHub release because it is not on PyPI; the Python client takes a dictionary of input parameters and returns a nested result dictionary.</p>
+</div>
+<div class="note verify"><p><span class="tag verify">Verify current value</span> GEOPHIRES-X reports the LCOH in USD/MMBTU by default (sample code 5: 6.58 USD/MMBTU = 22.45 USD/MWh). Its built-in cost correlations are generic, not Hungarian; the plan asks to calibrate them for a project, for example with the “Well Drilling and Completion Capital Cost” parameter. Version, licence and repository location as found on 27 Nov 2026; the repository is <a href="https://github.com/NREL/GEOPHIRES-X" target="_blank" rel="noopener">github.com/NREL/GEOPHIRES-X</a>.</p></div>
+<figure>
+<svg viewBox="0 0 700 230" role="img" aria-labelledby="fw62t">
+<title id="fw62t">Effect of the reinjection temperature on geothermal heat output and LCOH, from GEOPHIRES-X</title>
+<g font-size="12">
+<g class="svgtext" font-weight="600"><text x="20" y="28">Reinjection temperature</text><text x="200" y="28">Net heat output [MW]</text><text x="470" y="28">LCOH [USD/MWh]</text></g>
+<g class="svgtext"><text x="20" y="68">30 °C</text><text x="20" y="118">40 °C (sample code)</text><text x="20" y="168">50 °C</text></g>
+<rect x="200" y="52" width="213.0" height="22" class="fi-copper"/><rect x="200" y="102" width="182.2" height="22" class="fi-copper"/><rect x="200" y="152" width="151.4" height="22" class="fi-copper"/>
+<g class="svgtext" font-size="11.5"><text x="419.0" y="68">9.68</text><text x="388.2" y="118">8.28</text><text x="357.4" y="168">6.88</text></g>
+<rect x="470" y="52" width="118.6" height="22" class="fi-steel"/><rect x="470" y="102" width="134.7" height="22" class="fi-steel"/><rect x="470" y="152" width="157.6" height="22" class="fi-steel"/>
+<g class="svgtext" font-size="11.5"><text x="594.6" y="68">19.8</text><text x="610.7" y="118">22.5</text><text x="633.6" y="168">26.3</text></g>
+<text x="20" y="210" class="svgmuted" font-size="11.5">Each 10 K colder return water: about +1.4 MW (+17–20 %) from the same wells and −12 to −15 % LCOH.</text>
+</g>
+</svg>
+<figcaption>Figure W6.2 GEOPHIRES-X 3.21, sample code 5 inputs, test run of 27 Nov 2026. This is the plan’s link between the weeks: the lower return temperature of Week 5 raises the geothermal heat output. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.3 LCOH and the dispatch: two different costs</h3>
+<p>The LCOH spreads the whole lifetime cost (wells, surface plant, operation) over the heat produced; it answers “is the project worth building?” (E1). Once the wells exist, their cost is sunk, and the hourly dispatch only compares <i>variable</i> costs: a few EUR/MWh for geothermal pumping, gas price / boiler efficiency for the boiler, electricity price / COP for the heat pump. Sample code 5 therefore gives geothermal a marginal cost of 2 EUR/MWh, not its LCOH.</p>
+</div>
+<figure>
+<svg viewBox="0 0 700 250" role="img" aria-labelledby="fw63t">
+<title id="fw63t">Variable heat costs in the merit order of the sample week, and the LCOH for comparison</title>
+<g font-size="12">
+<path d="M90 210 H620 M90 210 V20" class="st-ink" stroke-width="1.2" fill="none"/>
+<g class="svgmuted" font-size="11" text-anchor="end"><text x="84" y="214">0</text><text x="84" y="164">20</text><text x="84" y="114">40</text><text x="84" y="64">60</text></g>
+<text x="40" y="115" text-anchor="middle" class="svgmuted" font-size="11.5" transform="rotate(-90 40 115)">EUR per MWh heat</text>
+<g class="st-line" stroke-width="0.8"><path d="M90 164 H620"/><path d="M90 114 H620"/><path d="M90 64 H620"/></g>
+<rect x="110" y="205" width="70" height="5" class="fi-copper"/><text x="145" y="198" text-anchor="middle" class="svgtext" font-size="11">2</text>
+<rect x="210" y="184" width="70" height="26" class="fi-steel"/><text x="245" y="178" text-anchor="middle" class="svgtext" font-size="11">11</text>
+<rect x="310" y="97" width="70" height="113" class="fi-steel"/><text x="345" y="91" text-anchor="middle" class="svgtext" font-size="11">44–49</text>
+<rect x="410" y="98" width="70" height="112" class="fi-surface2 st-line"/><text x="445" y="92" text-anchor="middle" class="svgtext" font-size="11">48.9</text>
+<rect x="510" y="41" width="70" height="169" class="fi-steel"/><text x="545" y="35" text-anchor="middle" class="svgtext" font-size="11">71–74</text>
+<g class="svgtext" text-anchor="middle" font-size="11"><text x="145" y="228">geothermal</text><text x="245" y="228">heat pump</text><text x="345" y="228">heat pump</text><text x="445" y="228">gas boiler</text><text x="545" y="228">heat pump</text></g>
+<g class="svgmuted" text-anchor="middle" font-size="10.5"><text x="145" y="242">variable</text><text x="245" y="242">midday 25 EUR</text><text x="345" y="242">normal 100 EUR</text><text x="445" y="242">45 / 0.92</text><text x="545" y="242">evening 160 EUR</text></g>
+<path d="M100 158 H620" class="st-copper" stroke-width="1.5" stroke-dasharray="6 4"/><text x="96" y="152" class="svgmuted" font-size="11">geothermal LCOH ≈ 22.5 USD/MWh</text><text x="96" y="172" class="svgmuted" font-size="11">(includes investment)</text>
+</g>
+</svg>
+<figcaption>Figure W6.3 The order in which the sample week’s units are used. The heat pump moves through the merit order with the electricity price; in the coldest night hours its 49.2 EUR/MWh just exceeds the boiler’s 48.9, which is why the boiler runs then; the heat store lets the system buy heat-pump heat at midday and use it in the evening. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.4 The heat pump as a PyPSA Link</h3>
+<p>A heat pump converts electricity into heat with a coefficient of performance (COP) that falls as the temperature lift grows. Sample code 5 uses a fixed fraction (0.45) of the Carnot COP for 70 °C supply and the hourly outdoor temperature. In PyPSA a heat pump is a <code>Link</code> from the electricity bus to the heat bus whose <code>efficiency</code> is the COP time series; its <code>p_nom</code> is in MW of electricity.</p>
+</div>
+<div class="formula">COP_t = η_Carnot · T_supply,K / (T_supply − T_outdoor,t) &nbsp;&nbsp; heat_t = COP_t · P_el,t<br>variable heat cost_t = electricity price_t / COP_t<span class="fnote">At −2 °C outdoor and 70 °C supply: COP = 0.45 · 343.15 / 72 ≈ 2.1. A network supplying 55 °C instead (Week 5) raises the COP to about 2.4–2.8 in the same week, and the heat pump beats the boiler in 140 instead of 119 of 168 hours (Exercise W6.2).</span></div>
+<figure>
+<svg viewBox="0 0 700 250" role="img" aria-labelledby="fw64t">
+<title id="fw64t">Heat pump COP as a function of outdoor temperature for 70 and 55 degC supply</title>
+<g font-size="12">
+<g class="st-line" stroke-width="0.8">
+<path d="M80 200.0 H440"/>
+<path d="M80 164.0 H440"/>
+<path d="M80 128.0 H440"/>
+<path d="M80 92.0 H440"/>
+<path d="M80 56.0 H440"/>
+<path d="M80 20.0 H440"/>
+</g>
+<path d="M80 20 V200 H440" class="st-ink" stroke-width="1.2" fill="none"/>
+<g class="svgmuted" font-size="11" text-anchor="end"><text x="74" y="204.0">1.5</text><text x="74" y="168.0">2</text><text x="74" y="132.0">2.5</text><text x="74" y="96.0">3</text><text x="74" y="60.0">3.5</text><text x="74" y="24.0">4</text></g>
+<g class="svgmuted" font-size="11" text-anchor="middle"><text x="80.0" y="216">-15</text><text x="140.0" y="216">-10</text><text x="200.0" y="216">-5</text><text x="260.0" y="216">0</text><text x="320.0" y="216">5</text><text x="380.0" y="216">10</text><text x="440.0" y="216">15</text></g>
+<text x="260.0" y="234" text-anchor="middle" class="svgmuted" font-size="11.5">outdoor temperature [°C]</text>
+<text x="34" y="110.0" text-anchor="middle" class="svgmuted" font-size="11.5" transform="rotate(-90 34 110.0)">COP</text>
+<rect x="188.0" y="20" width="96.0" height="180" class="fi-copper-soft" opacity="0.5"/>
+<polyline points="80.0,177.2 86.0,176.4 92.0,175.6 98.0,174.8 104.0,174.0 110.0,173.2 116.0,172.4 122.0,171.6 128.0,170.7 134.0,169.9 140.0,169.0 146.0,168.2 152.0,167.3 158.0,166.4 164.0,165.5 170.0,164.5 176.0,163.6 182.0,162.7 188.0,161.7 194.0,160.7 200.0,159.8 206.0,158.8 212.0,157.8 218.0,156.7 224.0,155.7 230.0,154.6 236.0,153.6 242.0,152.5 248.0,151.4 254.0,150.3 260.0,149.2 266.0,148.0 272.0,146.9 278.0,145.7 284.0,144.5 290.0,143.3 296.0,142.1 302.0,140.8 308.0,139.5 314.0,138.3 320.0,137.0 326.0,135.6 332.0,134.3 338.0,132.9 344.0,131.5 350.0,130.1 356.0,128.7 362.0,127.2 368.0,125.7 374.0,124.2 380.0,122.7 386.0,121.1 392.0,119.6 398.0,117.9 404.0,116.3 410.0,114.6 416.0,112.9 422.0,111.2 428.0,109.5 434.0,107.7 440.0,105.9" fill="none" class="st-copper" stroke-width="2.4"/>
+<polyline points="80.0,156.1 86.0,155.0 92.0,153.9 98.0,152.8 104.0,151.6 110.0,150.5 116.0,149.3 122.0,148.1 128.0,146.9 134.0,145.7 140.0,144.4 146.0,143.2 152.0,141.9 158.0,140.6 164.0,139.2 170.0,137.9 176.0,136.5 182.0,135.1 188.0,133.7 194.0,132.3 200.0,130.8 206.0,129.3 212.0,127.8 218.0,126.3 224.0,124.7 230.0,123.1 236.0,121.5 242.0,119.8 248.0,118.1 254.0,116.4 260.0,114.7 266.0,112.9 272.0,111.1 278.0,109.3 284.0,107.4 290.0,105.5 296.0,103.5 302.0,101.6 308.0,99.5 314.0,97.5 320.0,95.4 326.0,93.2 332.0,91.0 338.0,88.8 344.0,86.5 350.0,84.2 356.0,81.8 362.0,79.4 368.0,76.9 374.0,74.3 380.0,71.7 386.0,69.1 392.0,66.4 398.0,63.6 404.0,60.7 410.0,57.8 416.0,54.9 422.0,51.8 428.0,48.7 434.0,45.5 440.0,42.2" fill="none" class="st-steel" stroke-width="2.4"/>
+<g font-size="11.5"><path d="M470 40 h24" class="st-copper" stroke-width="2.4"/><text x="500" y="44" class="svgtext">supply 70 °C</text>
+<path d="M470 62 h24" class="st-steel" stroke-width="2.4"/><text x="500" y="66" class="svgtext">supply 55 °C</text>
+<rect x="470" y="80" width="24" height="12" class="fi-copper-soft" opacity="0.5"/><text x="500" y="90" class="svgtext">range of the sample week</text>
+<text x="470" y="126" class="svgmuted">Carnot fraction 0.45 (sample</text><text x="470" y="144" class="svgmuted">code); real machines need</text><text x="470" y="162" class="svgmuted">manufacturer data.</text></g>
+</g>
+</svg>
+<figcaption>Figure W6.4 The heat pump gains from a lower network temperature as much as the geothermal doublet does. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.5 The PyPSA heat system</h3>
+<p>The sample network has two buses. The heat bus carries the district heating demand, the geothermal source (fixed capacity, 2 EUR/MWh), the gas boiler (30 MW, 48.9 EUR/MWh) and a 40 MWh heat store with 0.1 %/h standing loss; the electricity bus has a grid connection at the hourly price; the heat pump links them. Note the Store convention: <code>n.stores_t.p</code> is positive when the store discharges into the bus.</p>
+</div>
+<figure>
+<svg viewBox="0 0 700 240" role="img" aria-labelledby="fw65t">
+<title id="fw65t">PyPSA network of sample code 5 with heat bus, electricity bus, heat pump link and heat store</title>
+<g font-size="12">
+<path d="M150 40 V200" class="st-steel" stroke-width="7" stroke-linecap="round"/><text x="150" y="225" text-anchor="middle" class="svgtext" font-weight="600">Bus “Electricity”</text>
+<path d="M450 30 V210" class="st-copper" stroke-width="7" stroke-linecap="round"/><text x="450" y="230" text-anchor="middle" class="svgtext" font-weight="600">Bus “Heat”</text>
+<rect x="10" y="100" width="110" height="46" rx="6" class="fi-steel-soft st-line" stroke-width="1.5"/><text x="65" y="120" text-anchor="middle" class="svgtext" font-size="11.5">Grid electricity</text><text x="65" y="136" text-anchor="middle" class="svgmuted" font-size="10.5">10 MW, hourly price</text>
+<path d="M120 123 H150" class="st-ink" stroke-width="2"/>
+<rect x="215" y="100" width="170" height="46" rx="6" class="fi-surface2 st-line" stroke-width="1.5"/><text x="300" y="120" text-anchor="middle" class="svgtext" font-size="11.5">Link “Heat_pump”</text><text x="300" y="136" text-anchor="middle" class="svgmuted" font-size="10.5">5 MW_el, efficiency = COP_t</text>
+<g class="st-ink" stroke-width="2"><path d="M150 123 H215"/><path d="M385 123 H450"/></g>
+<g stroke-width="1.5"><rect x="510" y="20" width="180" height="40" rx="6" class="fi-copper-soft st-line"/><rect x="510" y="70" width="180" height="40" rx="6" class="fi-surface2 st-line"/><rect x="510" y="120" width="180" height="40" rx="6" class="fi-surface2 st-line"/><rect x="510" y="170" width="180" height="40" rx="6" class="fi-steel-soft st-line"/></g>
+<g class="svgtext" font-size="11.5"><text x="520" y="38">Generator “Geothermal”</text><text x="520" y="88">Generator “Gas_boiler”</text><text x="520" y="138">Load “District_heating”</text><text x="520" y="188">Store “Heat_storage”</text></g>
+<g class="svgmuted" font-size="10.5"><text x="520" y="53">8.28 MW, 2 EUR/MWh</text><text x="520" y="103">30 MW, 45 / 0.92 EUR/MWh</text><text x="520" y="153">0.9·(18 − T_out) + morning peak</text><text x="520" y="203">40 MWh, cyclic, 0.1 %/h loss</text></g>
+<g class="st-ink" stroke-width="2"><path d="M450 40 H510"/><path d="M450 90 H510"/><path d="M450 140 H510"/><path d="M450 190 H510"/></g>
+</g>
+</svg>
+<figcaption>Figure W6.5 Sector coupling in its simplest form: one Link joins the electricity and heat systems.</figcaption>
+</figure>
+
+<div class="prose">
+<h3>2.6 What the storage is worth</h3>
+<p>The heat store earns its value from the price spread the heat pump sees: cheap midday electricity becomes heat that replaces boiler or expensive heat-pump heat in the evening. Its value saturates once it can cover the evening peak; beyond that, extra capacity is idle. The same logic as the battery in Week 4, with a different carrier, much lower losses per hour of storage and, typically, a much lower cost per MWh of capacity, which this site does not quantify: use current, named sources for any cost comparison.</p>
+</div>
+<figure>
+<svg viewBox="0 0 700 250" role="img" aria-labelledby="fw67t">
+<title id="fw67t">Weekly saving as a function of heat storage size</title>
+<g font-size="12">
+<g class="st-line" stroke-width="0.8">
+<path d="M80 200.0 H440"/>
+<path d="M80 140.0 H440"/>
+<path d="M80 80.0 H440"/>
+<path d="M80 20.0 H440"/>
+</g>
+<path d="M80 20 V200 H440" class="st-ink" stroke-width="1.2" fill="none"/>
+<g class="svgmuted" font-size="11" text-anchor="end"><text x="74" y="204.0">0</text><text x="74" y="144.0">2 000</text><text x="74" y="84.0">4 000</text><text x="74" y="24.0">6 000</text></g>
+<g class="svgmuted" font-size="11" text-anchor="middle"><text x="80.0" y="216">0</text><text x="170.0" y="216">20</text><text x="260.0" y="216">40</text><text x="350.0" y="216">60</text><text x="440.0" y="216">80</text></g>
+<text x="260.0" y="234" text-anchor="middle" class="svgmuted" font-size="11.5">heat storage size [MWh]</text>
+<text x="34" y="110.0" text-anchor="middle" class="svgmuted" font-size="11.5" transform="rotate(-90 34 110.0)">weekly saving [EUR]</text>
+<polyline points="80.0,200.0 125.0,120.4 170.0,63.6 260.0,55.3 440.0,55.3" fill="none" class="st-copper" stroke-width="2.4"/>
+<circle cx="80.0" cy="200.0" r="4.5" class="fi-copper"/>
+<circle cx="125.0" cy="120.4" r="4.5" class="fi-copper"/>
+<circle cx="170.0" cy="63.6" r="4.5" class="fi-copper"/>
+<circle cx="260.0" cy="55.3" r="4.5" class="fi-copper"/>
+<circle cx="440.0" cy="55.3" r="4.5" class="fi-copper"/>
+<g font-size="11.5"><text x="470" y="44" class="svgtext">Saving against no storage:</text>
+<text x="470" y="68" class="svgmuted">10 MWh: 2 654 EUR/week</text><text x="470" y="86" class="svgmuted">20 MWh: 4 546 EUR/week</text><text x="470" y="104" class="svgmuted">40 MWh: 4 824 EUR/week</text><text x="470" y="122" class="svgmuted">80 MWh: no further gain</text>
+<text x="470" y="158" class="svgmuted">Marginal value falls from 265</text><text x="470" y="176" class="svgmuted">to 14 EUR per MWh and week.</text></g>
+</g>
+</svg>
+<figcaption>Figure W6.6 Diminishing returns of storage capacity for one illustrative winter week (Exercise W6.5). A sizing decision needs a full year and investment costs. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+<div class="note"><p><b>Electrical and thermal storage in one framework.</b> In the illustrative cases of this course, the first 10 MWh of heat storage saves about 38 EUR per MWh of capacity per day; the Week 4 battery earned about 189 EUR per MWh of capacity on its illustrative day. The numbers are not comparable as an investment case (one winter week versus one summer day, very different capital costs and lifetimes), but they are computed in the same way, which is the point of the plan’s comparison.</p></div>
+</section>
+
+<section class="msec" data-sec="methods" data-title="Key methods">
+<h2><span class="secno">3</span>Key methods</h2>
+<p class="src">From the plan’s method list, checked with GEOPHIRES-X 3.21.0, PyPSA 1.4.0 and HiGHS on 27 Nov 2026. <span class="tag verify">Versions as of Nov 2026 – verify</span></p>
+<div class="method"><h4>Installing GEOPHIRES-X</h4><p>Not on PyPI; install a fixed release into <code>optim</code>, as in the plan. If downloading the archive is blocked, cloning the tag and installing the folder works too (this is how the test run was installed).</p><pre><code>pip install https://github.com/NREL/GEOPHIRES-X/archive/refs/tags/v3.21.0.zip
+# alternative:
+git clone --depth 1 --branch v3.21.0 https://github.com/NREL/GEOPHIRES-X.git
+pip install ./GEOPHIRES-X</code></pre></div>
+<div class="method"><h4>GeophiresXClient</h4><p>Inputs as a dict with the names of the GEOPHIRES input file; results as a nested dict of sections, each value with a unit.</p><pre><code>from geophires_x_client import GeophiresXClient
+from geophires_x_client.geophires_input_parameters import GeophiresInputParameters
+res = GeophiresXClient().get_geophires_result(GeophiresInputParameters(params)).result
+res["SURFACE EQUIPMENT SIMULATION RESULTS"]["Average Net Heat Production"]   # {'value': 8.28, 'unit': 'MW'}
+res["SUMMARY OF RESULTS"]["Direct-Use heat breakeven price (LCOH)"]          # {'value': 6.58, 'unit': 'USD/MMBTU'}</code></pre></div>
+<div class="method"><h4>Key GEOPHIRES-X inputs for direct-use heat</h4><pre><code>"End-Use Option": 2                      # direct-use heat
+"Reservoir Depth": 2.0, "Gradient 1": 45  # km, degC/km
+"Production Flow Rate per Well": 40       # kg/s
+"Injection Temperature": 40               # degC: the network's return, after the heat exchanger
+"Reservoir Model": 4, "Drawdown Parameter": 0.005   # percentage thermal drawdown
+"Economic Model": 2, "Discount Rate": 0.06, "Plant Lifetime": 25</code></pre></div>
+<div class="method"><h4>PyPSA heat system</h4><pre><code>n.add("Bus", "Heat"); n.add("Bus", "Electricity")
+n.add("Link", "Heat_pump", bus0="Electricity", bus1="Heat", p_nom=5.0, efficiency=cop)   # COP series
+n.add("Store", "Heat_storage", bus="Heat", e_nom=40, e_cyclic=True, standing_loss=0.001)
+n.add("Generator", "Gas_boiler", bus="Heat", p_nom=30, marginal_cost=45 / 0.92)
+n.links_t.p0, n.links_t.p1      # p0: electricity drawn (> 0), p1: heat delivered (< 0, bus1 convention)
+n.stores_t.p, n.stores_t.e      # p > 0: discharging into the bus</code></pre></div>
+</section>
+
+<section class="msec" data-sec="example" data-title="Worked example">
+<h2><span class="secno">4</span>Worked example: the plan’s sample code 5</h2>
+<div class="prose">
+<p>The plan’s sample code 5, tested in November 2026 according to the plan. Identifiers and comments are translated into English; the logic is unchanged. It was re-run here on 27 Nov 2026 with GEOPHIRES-X 3.21.0, PyPSA 1.4.0, pandas 3.1.1 and HiGHS. <span class="tag local">Re-test locally after translation</span> <span class="tag verify">Versions as of Nov 2026 – verify</span></p>
+<ol class="steps">
+  <li><b>Geothermal doublet</b> with GEOPHIRES-X: 2 km, 45 °C/km, 40 kg/s, reinjection at 40 °C, direct-use heat; average net heat, production temperature and LCOH (converted to USD/MWh), and the hand check.</li>
+  <li><b>Winter week:</b> outdoor temperature, heat demand with a morning peak, an electricity price with a cheap midday (PV) and an expensive evening, and the heat pump COP.</li>
+  <li><b>PyPSA network</b> of Figure W6.5 and the optimisation.</li>
+  <li><b>Results and checks:</b> production by source, geothermal utilisation, storage throughput and cycles, the heat balance and the average variable heat cost.</li>
+</ol>
+</div>
+<div class="codeblock-head"><span class="cb-title">w6_geothermal_dh_dispatch.py (sample code 5)</span><span class="tag local">Local</span><span class="tag verify">Versions as of Nov 2026 – verify</span></div>
+<pre><code>"""Week 6 worked example (plan, sample code 5): geothermal doublet (GEOPHIRES-X) and a winter week of
+district heating dispatch (PyPSA).
+
+Translated from the plan's Hungarian sample code; identifiers and comments in English, logic unchanged.
+Run in the 'optim' environment (PyPSA 1.4, highspy, GEOPHIRES-X 3.21). Cost data are illustrative,
+not Hungarian prices.
+"""
+import numpy as np
+import pandas as pd
+import pypsa
+from geophires_x_client import GeophiresXClient
+from geophires_x_client.geophires_input_parameters import GeophiresInputParameters
+
+# 1. Geothermal doublet with GEOPHIRES-X. Illustrative inputs: the built-in
+#    cost correlations are not Hungarian data and must be calibrated for a project.
+geo_in = {
+    'Reservoir Model': 4, 'Drawdown Parameter': 0.005,       # percentage heat drawdown model
+    'Reservoir Depth': 2.0, 'Number of Segments': 1, 'Gradient 1': 45,   # km, C/km
+    'Number of Production Wells': 1, 'Number of Injection Wells': 1,
+    'Production Well Diameter': 8, 'Injection Well Diameter': 8,      # inch
+    'Ramey Production Wellbore Model': 1, 'Injection Wellbore Temperature Gain': 0,
+    'Production Flow Rate per Well': 40, 'Injection Temperature': 40, # kg/s, C
+    'Reservoir Volume Option': 4, 'Reservoir Volume': 1e9, 'Maximum Temperature': 400,
+    'Productivity Index': 10, 'Injectivity Index': 10,                # kg/s/bar
+    'End-Use Option': 2, 'Circulation Pump Efficiency': 0.8,          # 2 = direct-use heat
+    'Utilization Factor': 0.9, 'End-Use Efficiency Factor': 0.9,
+    'Surface Temperature': 11, 'Ambient Temperature': 11,
+    'Plant Lifetime': 25, 'Economic Model': 2, 'Discount Rate': 0.06,
+    'Electricity Rate': 0.15, 'Print Output to Console': 0, 'Time steps per year': 4,
+}
+geo = GeophiresXClient().get_geophires_result(GeophiresInputParameters(geo_in)).result
+P_geo = geo['SURFACE EQUIPMENT SIMULATION RESULTS']['Average Net Heat Production']['value']  # MW
+T_out = geo['RESERVOIR SIMULATION RESULTS']['Average Production Temperature']['value']        # C
+lcoh = geo['SUMMARY OF RESULTS']['Direct-Use heat breakeven price (LCOH)']['value'] / 0.293071
+print('Geothermal: %.2f MW average heat output, %.1f C average production temperature,'
+      ' LCOH ~ %.0f USD/MWh' % (P_geo, T_out, lcoh))
+# Hand check: Q = m * cp * dT * eta_end_use
+print('Hand estimate: %.2f MW (without pumping)' % (40 * 4.19 * (T_out - 40) * 0.9 / 1000))
+
+# 2. Winter-week DH dispatch (PyPSA): geothermal + gas boiler + air-water heat pump + heat storage
+time = pd.date_range('2026-01-12', periods=168, freq='h')
+hour = time.hour.to_numpy()
+t_outdoor = -2 + 4 * np.sin(2 * np.pi * (hour - 9) / 24)                  # C
+heat_demand = pd.Series(0.9 * (18 - t_outdoor) + 2.0 * ((hour &gt;= 6) &amp; (hour &lt; 9)), index=time)  # MW
+elec_price = pd.Series(np.select([(hour &gt;= 11) &amp; (hour &lt; 15), (hour &gt;= 17) &amp; (hour &lt; 21)],
+                                 [25, 160], default=100), index=time)     # EUR/MWh, midday PV valley
+cop = pd.Series(0.45 * (273.15 + 70) / (70 - t_outdoor), index=time)      # Carnot fraction, for 70 C
+
+n = pypsa.Network()
+n.set_snapshots(time)
+n.add('Bus', 'Heat')
+n.add('Bus', 'Electricity')
+n.add('Load', 'District_heating', bus='Heat', p_set=heat_demand)
+n.add('Generator', 'Geothermal', bus='Heat', p_nom=P_geo, marginal_cost=2.0)  # variable cost only
+n.add('Generator', 'Gas_boiler', bus='Heat', p_nom=30, marginal_cost=45 / 0.92)  # gas price / efficiency
+n.add('Generator', 'Grid_electricity', bus='Electricity', p_nom=10, marginal_cost=elec_price)
+n.add('Link', 'Heat_pump', bus0='Electricity', bus1='Heat', p_nom=5.0, efficiency=cop)  # p_nom: MW_el
+n.add('Store', 'Heat_storage', bus='Heat', e_nom=40, e_cyclic=True, standing_loss=0.001)  # MWh, 1/h
+n.optimize(solver_name='highs')
+
+# 3. Results and checks
+production = pd.Series({'Geothermal': n.generators_t.p['Geothermal'].sum(),
+                        'Gas_boiler': n.generators_t.p['Gas_boiler'].sum(),
+                        'Heat_pump': -n.links_t.p1['Heat_pump'].sum()})
+print((production.round(1)).to_string(), '\nHeat demand: %.1f MWh' % heat_demand.sum())
+print('Geothermal utilisation: %.1f %%' % (100 * production['Geothermal'] / (P_geo * 168)))
+charged = n.stores_t.p['Heat_storage'].clip(upper=0).abs().sum()       # Store: p &lt; 0 = charging
+print('Energy through the heat storage: %.1f MWh (%.1f full cycles)' % (charged, charged / 40))
+print('Heat balance: production - demand = %.2f MWh (= storage standing loss)'
+      % (production.sum() - heat_demand.sum()))
+print('Average variable heat production cost: %.1f EUR/MWh' % (n.objective / heat_demand.sum()))
+</code></pre>
+<div class="prose"><p><b>Output of the test run</b> (GEOPHIRES-X notes that it calculates the plant outlet pressure itself; PyPSA solver lines and pandas 3 FutureWarnings removed):</p></div>
+<pre><code>Geothermal: 8.28 MW average heat output, 95.5 C average production temperature, LCOH ~ 22 USD/MWh
+Hand estimate: 8.37 MW (without pumping)
+Geothermal    1391.0
+Gas_boiler     395.7
+Heat_pump     1280.4
+Heat demand: 3066.0 MWh
+Geothermal utilisation: 100.0 %
+Energy through the heat storage: 218.9 MWh (5.5 full cycles)
+Heat balance: production - demand = 1.13 MWh (= storage standing loss)
+Average variable heat production cost: 23.2 EUR/MWh</code></pre>
+<figure>
+<svg viewBox="0 0 700 400" role="img" aria-labelledby="fw66t">
+<title id="fw66t">Optimised heat dispatch of the first three winter days and the heat store's energy</title>
+<g font-size="12">
+<g class="st-line" stroke-width="0.8">
+<path d="M80 200.0 H600"/>
+<path d="M80 155.0 H600"/>
+<path d="M80 110.0 H600"/>
+<path d="M80 65.0 H600"/>
+<path d="M80 20.0 H600"/>
+</g>
+<path d="M80 20 V200 H600" class="st-ink" stroke-width="1.2" fill="none"/>
+<g class="svgmuted" font-size="11" text-anchor="end"><text x="74" y="204.0">0</text><text x="74" y="159.0">8</text><text x="74" y="114.0">16</text><text x="74" y="69.0">24</text><text x="74" y="24.0">32</text></g>
+<g class="svgmuted" font-size="11" text-anchor="middle"><text x="80.0" y="216">0</text><text x="166.7" y="216">12</text><text x="253.3" y="216">24</text><text x="340.0" y="216">36</text><text x="426.7" y="216">48</text><text x="513.3" y="216">60</text><text x="600.0" y="216">72</text></g>
+<text x="340.0" y="234" text-anchor="middle" class="svgmuted" font-size="11.5"></text>
+<text x="34" y="110.0" text-anchor="middle" class="svgmuted" font-size="11.5" transform="rotate(-90 34 110.0)">heat [MW]</text>
+<polygon points="83.6,153.4 90.8,153.4 98.1,153.4 105.3,153.4 112.5,153.4 119.7,153.4 126.9,153.4 134.2,153.4 141.4,153.4 148.6,153.4 155.8,153.4 163.1,153.4 170.3,153.4 177.5,153.4 184.7,153.4 191.9,153.4 199.2,153.4 206.4,153.4 213.6,153.4 220.8,153.4 228.1,153.4 235.3,153.4 242.5,153.4 249.7,153.4 256.9,153.4 264.2,153.4 271.4,153.4 278.6,153.4 285.8,153.4 293.1,153.4 300.3,153.4 307.5,153.4 314.7,153.4 321.9,153.4 329.2,153.4 336.4,153.4 343.6,153.4 350.8,153.4 358.1,153.4 365.3,153.4 372.5,153.4 379.7,153.4 386.9,153.4 394.2,153.4 401.4,153.4 408.6,153.4 415.8,153.4 423.1,153.4 430.3,153.4 437.5,153.4 444.7,153.4 451.9,153.4 459.2,153.4 466.4,153.4 473.6,153.4 480.8,153.4 488.1,153.4 495.3,153.4 502.5,153.4 509.7,153.4 516.9,153.4 524.2,153.4 531.4,153.4 538.6,153.4 545.8,153.4 553.1,153.4 560.3,153.4 567.5,153.4 574.7,153.4 581.9,153.4 589.2,153.4 596.4,153.4 596.4,200.0 589.2,200.0 581.9,200.0 574.7,200.0 567.5,200.0 560.3,200.0 553.1,200.0 545.8,200.0 538.6,200.0 531.4,200.0 524.2,200.0 516.9,200.0 509.7,200.0 502.5,200.0 495.3,200.0 488.1,200.0 480.8,200.0 473.6,200.0 466.4,200.0 459.2,200.0 451.9,200.0 444.7,200.0 437.5,200.0 430.3,200.0 423.1,200.0 415.8,200.0 408.6,200.0 401.4,200.0 394.2,200.0 386.9,200.0 379.7,200.0 372.5,200.0 365.3,200.0 358.1,200.0 350.8,200.0 343.6,200.0 336.4,200.0 329.2,200.0 321.9,200.0 314.7,200.0 307.5,200.0 300.3,200.0 293.1,200.0 285.8,200.0 278.6,200.0 271.4,200.0 264.2,200.0 256.9,200.0 249.7,200.0 242.5,200.0 235.3,200.0 228.1,200.0 220.8,200.0 213.6,200.0 206.4,200.0 199.2,200.0 191.9,200.0 184.7,200.0 177.5,200.0 170.3,200.0 163.1,200.0 155.8,200.0 148.6,200.0 141.4,200.0 134.2,200.0 126.9,200.0 119.7,200.0 112.5,200.0 105.3,200.0 98.1,200.0 90.8,200.0 83.6,200.0" class="fi-copper st-line" stroke-width="0.5"/>
+<polygon points="83.6,95.4 90.8,95.9 98.1,153.4 105.3,153.4 112.5,153.4 119.7,95.9 126.9,95.4 134.2,94.7 141.4,94.0 148.6,93.1 155.8,92.2 163.1,91.4 170.3,90.6 177.5,90.1 184.7,89.7 191.9,89.6 199.2,89.7 206.4,153.4 213.6,153.4 220.8,153.4 228.1,153.4 235.3,93.1 242.5,94.0 249.7,94.7 256.9,95.4 264.2,95.9 271.4,153.4 278.6,153.4 285.8,153.4 293.1,95.9 300.3,95.4 307.5,94.7 314.7,94.0 321.9,93.1 329.2,92.2 336.4,91.4 343.6,90.6 350.8,90.1 358.1,89.7 365.3,89.6 372.5,89.7 379.7,153.4 386.9,153.4 394.2,153.4 401.4,153.4 408.6,93.1 415.8,94.0 423.1,94.7 430.3,95.4 437.5,95.9 444.7,153.4 451.9,153.4 459.2,153.4 466.4,95.9 473.6,95.4 480.8,94.7 488.1,94.0 495.3,93.1 502.5,92.2 509.7,91.4 516.9,90.6 524.2,90.1 531.4,89.7 538.6,89.6 545.8,89.7 553.1,153.4 560.3,153.4 567.5,153.4 574.7,153.4 581.9,93.1 589.2,94.0 596.4,94.7 596.4,153.4 589.2,153.4 581.9,153.4 574.7,153.4 567.5,153.4 560.3,153.4 553.1,153.4 545.8,153.4 538.6,153.4 531.4,153.4 524.2,153.4 516.9,153.4 509.7,153.4 502.5,153.4 495.3,153.4 488.1,153.4 480.8,153.4 473.6,153.4 466.4,153.4 459.2,153.4 451.9,153.4 444.7,153.4 437.5,153.4 430.3,153.4 423.1,153.4 415.8,153.4 408.6,153.4 401.4,153.4 394.2,153.4 386.9,153.4 379.7,153.4 372.5,153.4 365.3,153.4 358.1,153.4 350.8,153.4 343.6,153.4 336.4,153.4 329.2,153.4 321.9,153.4 314.7,153.4 307.5,153.4 300.3,153.4 293.1,153.4 285.8,153.4 278.6,153.4 271.4,153.4 264.2,153.4 256.9,153.4 249.7,153.4 242.5,153.4 235.3,153.4 228.1,153.4 220.8,153.4 213.6,153.4 206.4,153.4 199.2,153.4 191.9,153.4 184.7,153.4 177.5,153.4 170.3,153.4 163.1,153.4 155.8,153.4 148.6,153.4 141.4,153.4 134.2,153.4 126.9,153.4 119.7,153.4 112.5,153.4 105.3,153.4 98.1,153.4 90.8,153.4 83.6,153.4" class="fi-steel st-line" stroke-width="0.5"/>
+<polygon points="83.6,95.4 90.8,95.9 98.1,153.4 105.3,153.4 112.5,153.4 119.7,95.9 126.9,95.4 134.2,94.7 141.4,94.0 148.6,93.1 155.8,92.2 163.1,91.4 170.3,90.6 177.5,90.1 184.7,89.7 191.9,89.6 199.2,89.7 206.4,116.3 213.6,113.1 220.8,108.9 228.1,106.1 235.3,93.1 242.5,93.5 249.7,89.6 256.9,95.4 264.2,95.9 271.4,153.4 278.6,153.4 285.8,153.4 293.1,95.9 300.3,95.4 307.5,94.7 314.7,94.0 321.9,93.1 329.2,92.2 336.4,91.4 343.6,90.6 350.8,90.1 358.1,89.7 365.3,89.6 372.5,89.7 379.7,116.3 386.9,113.1 394.2,108.9 401.4,106.1 408.6,93.1 415.8,93.5 423.1,89.6 430.3,95.4 437.5,95.9 444.7,153.4 451.9,153.4 459.2,153.4 466.4,95.9 473.6,95.4 480.8,94.7 488.1,94.0 495.3,93.1 502.5,92.2 509.7,91.4 516.9,90.6 524.2,90.1 531.4,89.7 538.6,89.6 545.8,89.7 553.1,116.3 560.3,113.1 567.5,108.9 574.7,106.1 581.9,93.1 589.2,93.5 596.4,89.6 596.4,94.7 589.2,94.0 581.9,93.1 574.7,153.4 567.5,153.4 560.3,153.4 553.1,153.4 545.8,89.7 538.6,89.6 531.4,89.7 524.2,90.1 516.9,90.6 509.7,91.4 502.5,92.2 495.3,93.1 488.1,94.0 480.8,94.7 473.6,95.4 466.4,95.9 459.2,153.4 451.9,153.4 444.7,153.4 437.5,95.9 430.3,95.4 423.1,94.7 415.8,94.0 408.6,93.1 401.4,153.4 394.2,153.4 386.9,153.4 379.7,153.4 372.5,89.7 365.3,89.6 358.1,89.7 350.8,90.1 343.6,90.6 336.4,91.4 329.2,92.2 321.9,93.1 314.7,94.0 307.5,94.7 300.3,95.4 293.1,95.9 285.8,153.4 278.6,153.4 271.4,153.4 264.2,95.9 256.9,95.4 249.7,94.7 242.5,94.0 235.3,93.1 228.1,153.4 220.8,153.4 213.6,153.4 206.4,153.4 199.2,89.7 191.9,89.6 184.7,89.7 177.5,90.1 170.3,90.6 163.1,91.4 155.8,92.2 148.6,93.1 141.4,94.0 134.2,94.7 126.9,95.4 119.7,95.9 112.5,153.4 105.3,153.4 98.1,153.4 90.8,95.9 83.6,95.4" class="fi-copper-soft st-line" stroke-width="0.5"/>
+<polygon points="83.6,84.4 90.8,81.2 98.1,79.2 105.3,78.5 112.5,79.2 119.7,81.2 126.9,73.2 134.2,77.4 141.4,82.3 148.6,93.1 155.8,92.2 163.1,91.4 170.3,90.6 177.5,90.1 184.7,89.7 191.9,89.6 199.2,89.7 206.4,116.3 213.6,113.1 220.8,108.9 228.1,104.0 235.3,93.1 242.5,93.5 249.7,88.6 256.9,84.4 264.2,81.2 271.4,79.2 278.6,78.5 285.8,79.2 293.1,81.2 300.3,73.2 307.5,77.4 314.7,82.3 321.9,93.1 329.2,92.2 336.4,91.4 343.6,90.6 350.8,90.1 358.1,89.7 365.3,89.6 372.5,89.7 379.7,116.3 386.9,113.1 394.2,108.9 401.4,104.0 408.6,93.1 415.8,93.5 423.1,88.6 430.3,84.4 437.5,81.2 444.7,79.2 451.9,78.5 459.2,79.2 466.4,81.2 473.6,73.2 480.8,77.4 488.1,82.3 495.3,93.1 502.5,92.2 509.7,91.4 516.9,90.6 524.2,90.1 531.4,89.7 538.6,89.6 545.8,89.7 553.1,116.3 560.3,113.1 567.5,108.9 574.7,104.0 581.9,93.1 589.2,93.5 596.4,88.6 596.4,89.6 589.2,93.5 581.9,93.1 574.7,106.1 567.5,108.9 560.3,113.1 553.1,116.3 545.8,89.7 538.6,89.6 531.4,89.7 524.2,90.1 516.9,90.6 509.7,91.4 502.5,92.2 495.3,93.1 488.1,94.0 480.8,94.7 473.6,95.4 466.4,95.9 459.2,153.4 451.9,153.4 444.7,153.4 437.5,95.9 430.3,95.4 423.1,89.6 415.8,93.5 408.6,93.1 401.4,106.1 394.2,108.9 386.9,113.1 379.7,116.3 372.5,89.7 365.3,89.6 358.1,89.7 350.8,90.1 343.6,90.6 336.4,91.4 329.2,92.2 321.9,93.1 314.7,94.0 307.5,94.7 300.3,95.4 293.1,95.9 285.8,153.4 278.6,153.4 271.4,153.4 264.2,95.9 256.9,95.4 249.7,89.6 242.5,93.5 235.3,93.1 228.1,106.1 220.8,108.9 213.6,113.1 206.4,116.3 199.2,89.7 191.9,89.6 184.7,89.7 177.5,90.1 170.3,90.6 163.1,91.4 155.8,92.2 148.6,93.1 141.4,94.0 134.2,94.7 126.9,95.4 119.7,95.9 112.5,153.4 105.3,153.4 98.1,153.4 90.8,95.9 83.6,95.4" class="fi-surface2 st-line" stroke-width="0.5"/>
+<polyline points="83.6,84.4 90.8,81.2 98.1,79.2 105.3,78.5 112.5,79.2 119.7,81.2 126.9,73.2 134.2,77.4 141.4,82.3 148.6,98.8 155.8,104.0 163.1,108.9 170.3,113.1 177.5,116.3 184.7,118.3 191.9,119.0 199.2,118.3 206.4,116.3 213.6,113.1 220.8,108.9 228.1,104.0 235.3,98.8 242.5,93.5 249.7,88.6 256.9,84.4 264.2,81.2 271.4,79.2 278.6,78.5 285.8,79.2 293.1,81.2 300.3,73.2 307.5,77.4 314.7,82.3 321.9,98.8 329.2,104.0 336.4,108.9 343.6,113.1 350.8,116.3 358.1,118.3 365.3,119.0 372.5,118.3 379.7,116.3 386.9,113.1 394.2,108.9 401.4,104.0 408.6,98.8 415.8,93.5 423.1,88.6 430.3,84.4 437.5,81.2 444.7,79.2 451.9,78.5 459.2,79.2 466.4,81.2 473.6,73.2 480.8,77.4 488.1,82.3 495.3,98.8 502.5,104.0 509.7,108.9 516.9,113.1 524.2,116.3 531.4,118.3 538.6,119.0 545.8,118.3 553.1,116.3 560.3,113.1 567.5,108.9 574.7,104.0 581.9,98.8 589.2,93.5 596.4,88.6" fill="none" class="st-ink" stroke-width="1.8"/>
+<g class="st-line" stroke-width="0.8"><path d="M80 290.0 H600"/><path d="M80 250.0 H600"/></g>
+<path d="M80 250 V330 H600" class="st-ink" stroke-width="1.2" fill="none"/>
+<g class="svgmuted" font-size="11" text-anchor="end"><text x="74" y="334.0">0</text><text x="74" y="294.0">20</text><text x="74" y="254.0">40</text></g>
+<g class="svgmuted" font-size="11" text-anchor="middle"><text x="80.0" y="346">0</text><text x="166.7" y="346">12</text><text x="253.3" y="346">24</text><text x="340.0" y="346">36</text><text x="426.7" y="346">48</text><text x="513.3" y="346">60</text><text x="600.0" y="346">72</text></g>
+<text x="340.0" y="364" text-anchor="middle" class="svgmuted" font-size="11.5">hour of the winter week (first three days)</text>
+<text x="34" y="290.0" text-anchor="middle" class="svgmuted" font-size="11.5" transform="rotate(-90 34 290.0)">store [MWh]</text>
+<rect x="159.4" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="166.7" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="173.9" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="181.1" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="202.8" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="210.0" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="217.2" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="224.4" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="332.8" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="340.0" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="347.2" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="354.4" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="376.1" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="383.3" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="390.6" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="397.8" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="506.1" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="513.3" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="520.6" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="527.8" y="250" width="7.2" height="80" class="fi-steel-soft" opacity="0.8"/>
+<rect x="549.4" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="556.7" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="563.9" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<rect x="571.1" y="250" width="7.2" height="80" class="fi-copper-soft" opacity="0.6"/>
+<polyline points="87.2,330.0 94.4,330.0 101.7,330.0 108.9,330.0 116.1,330.0 123.3,330.0 130.6,330.0 137.8,330.0 145.0,330.0 152.2,328.0 159.4,323.8 166.7,317.6 173.9,309.6 181.1,300.3 188.3,290.2 195.6,279.8 202.8,269.6 210.0,282.9 217.2,297.3 224.4,313.2 231.7,330.0 238.9,328.0 246.1,328.2 253.3,330.0 260.6,330.0 267.8,330.0 275.0,330.0 282.2,330.0 289.4,330.0 296.7,330.0 303.9,330.0 311.1,330.0 318.3,330.0 325.6,328.0 332.8,323.8 340.0,317.6 347.2,309.6 354.4,300.3 361.7,290.2 368.9,279.8 376.1,269.6 383.3,282.9 390.6,297.3 397.8,313.2 405.0,330.0 412.2,328.0 419.4,328.2 426.7,330.0 433.9,330.0 441.1,330.0 448.3,330.0 455.6,330.0 462.8,330.0 470.0,330.0 477.2,330.0 484.4,330.0 491.7,330.0 498.9,328.0 506.1,323.8 513.3,317.6 520.6,309.6 527.8,300.3 535.0,290.2 542.2,279.8 549.4,269.6 556.7,282.9 563.9,297.3 571.1,313.2 578.3,330.0 585.6,328.0 592.8,328.2 600.0,330.0" fill="none" class="st-copper" stroke-width="2.4"/>
+<g font-size="11"><rect x="90" y="226" width="12" height="10" class="fi-copper"/><text x="106" y="235" class="svgtext">geothermal</text><rect x="180" y="226" width="12" height="10" class="fi-steel"/><text x="196" y="235" class="svgtext">heat pump</text><rect x="268" y="226" width="12" height="10" class="fi-copper-soft"/><text x="284" y="235" class="svgtext">store discharge</text><rect x="380" y="226" width="12" height="10" class="fi-surface2"/><text x="396" y="235" class="svgtext">gas boiler</text><path d="M470 231 h20" class="st-ink" stroke-width="1.8"/><text x="496" y="235" class="svgtext">demand</text></g>
+</g>
+</svg>
+<figcaption>Figure W6.7 PyPSA result. Where the stacked supply rises above the demand line, the store is charging. The heat pump runs at its 5 MW<sub>el</sub> limit from morning to late afternoon, so the store fills from 09:00 to 16:00 (not only in the cheap midday hours, blue bands) and empties in the 160 EUR/MWh evening (orange bands), when the heat pump stops. <span class="tag illus">Illustrative</span></figcaption>
+</figure>
+<div class="prose">
+<p><b>Reading the result.</b> Geothermal runs flat out (lowest variable cost); the heat pump covers most of the rest except in the evening peak and in the coldest night hours, where its 49.2 EUR/MWh just exceeds the boiler; the store shifts about 31 MWh per day from midday to evening (5.5 full cycles in the week). The average variable cost of 23.2 EUR/MWh excludes all investment: it is a dispatch cost, not a heat price.</p>
+</div>
+</section>
+
+<section class="msec" data-sec="exercises" data-title="Exercises">
+<h2><span class="secno">5</span>In-browser exercises</h2>
+<p>GEOPHIRES-X and PyPSA run locally; in the browser you check the geothermal output by hand, build the heat pump’s merit order, write the dispatch LP yourself and test the heat balance and the value of the heat storage. The setup regenerates the sample code’s winter week and holds the GEOPHIRES-X and PyPSA results of the worked example. <button class="btn" type="button" data-toggle="gen-w6">Show the model data</button> <span class="tag illus">Illustrative</span></p>
+<pre id="gen-w6" hidden></pre>
+<script type="text/x-python" id="setup-w6">
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy.optimize import linprog
+
+# Winter week of sample code 5 (illustrative), hourly
+T = 168
+hour = np.arange(T) % 24
+t_outdoor = -2 + 4 * np.sin(2 * np.pi * (hour - 9) / 24)                                  # degC
+heat_demand = 0.9 * (18 - t_outdoor) + 2.0 * ((hour >= 6) & (hour < 9))                   # MW
+elec_price = np.select([(hour >= 11) & (hour < 15), (hour >= 17) & (hour < 21)], [25, 160], default=100).astype(float)  # EUR/MWh
+cop = 0.45 * (273.15 + 70) / (70 - t_outdoor)                                             # Carnot fraction, 70 degC supply
+
+# Unit data of sample code 5
+GEO_COST, BOILER_COST = 2.0, 45 / 0.92      # EUR/MWh_heat (gas price / efficiency)
+HP_NOM_EL, STORE_E, STORE_LOSS = 5.0, 40.0, 0.001   # MW_el, MWh, per hour
+
+# GEOPHIRES-X 3.21 results (test run 27 Nov 2026): injection temperature -> (net heat MW, production temp degC, LCOH USD/MWh)
+GEO = {30: (9.68, 94.9, 19.76), 40: (8.28, 95.5, 22.45), 50: (6.88, 96.1, 26.27)}
+P_GEO = GEO[40][0]
+FLOW, CP_W, ETA_END = 40.0, 4.19, 0.9       # kg/s per well, kJ/(kg K), end-use efficiency
+
+# PyPSA 1.4 + HiGHS results of the worked example
+PYPSA_OBJ = 71137.77                          # EUR for the week
+PYPSA_BOILER = np.array([1.948, 2.607, 13.197, 13.32, 13.197, 2.607, 3.947, 3.086, 2.08, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0.376, 0, 0, 0.165, 1.948, 2.607, 13.197, 13.32, 13.197, 2.607, 3.947, 3.086, 2.08, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0.376, 0, 0, 0.165, 1.948, 2.607, 13.197, 13.32, 13.197, 2.607, 3.947, 3.086, 2.08, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0.376, 0, 0, 0.165, 1.948, 2.607, 13.197, 13.32, 13.197, 2.607, 3.947, 3.086, 2.08, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0.376, 0, 0, 0.165, 1.948, 2.607, 13.197, 13.32, 13.197, 2.607, 3.947, 3.086, 2.08, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.376, 0, 0, 0.165, 1.948, 2.607, 13.197, 13.32, 13.197, 2.607, 3.947, 3.086,
+    2.08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.376, 0, 0, 0.165, 1.948, 2.607, 13.197, 13.32, 13.197, 2.607, 3.947,
+    3.086, 2.08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.376, 0, 0, 0.165])
+PYPSA_HP_HEAT = np.array([10.318, 10.231, 0, 0, 0, 10.231, 10.318, 10.434, 10.571, 10.723, 10.88, 11.03, 11.162,
+    11.265, 11.332, 11.354, 11.332, 0, 0, 0, 0, 10.723, 10.571, 10.434, 10.318, 10.231, 0, 0, 0, 10.231, 10.318,
+    10.434, 10.571, 10.723, 10.88, 11.03, 11.162, 11.265, 11.332, 11.354, 11.332, 0, 0, 0, 0, 10.723, 10.571,
+    10.434, 10.318, 10.231, 0, 0, 0, 10.231, 10.318, 10.434, 10.571, 10.723, 10.88, 11.03, 11.162, 11.265, 11.332,
+    11.354, 11.332, 0, 0, 0, 0, 10.723, 10.571, 10.434, 10.318, 10.231, 0, 0, 0, 10.231, 10.318, 10.434, 10.571,
+    10.723, 10.88, 11.03, 11.162, 11.265, 11.332, 11.354, 11.332, 0, 0, 0, 0, 10.723, 10.571, 10.434, 10.318,
+    10.231, 0, 0, 0, 10.231, 10.318, 10.434, 10.571, 10.723, 10.88, 11.03, 11.162, 11.265, 11.332, 11.354, 11.332,
+    0, 0, 0, 0, 10.723, 10.571, 10.434, 10.318, 10.231, 0, 0, 0, 10.231, 10.318, 10.434, 10.571, 10.723, 10.88,
+    11.03, 11.162, 11.265, 11.332, 11.354, 11.332, 0, 0, 0, 0, 10.723, 10.571, 10.434, 10.318, 10.231, 0, 0, 0,
+    10.231, 10.318, 10.434, 10.571, 10.723, 10.88, 11.03, 11.162, 11.265, 11.332, 11.354, 11.332, 0, 0, 0, 0,
+    10.723, 10.571, 10.434])
+PYPSA_STORE_P = np.array([0, 0, 0, 0, 0, 0, 0, 0, 0, -1.003, -2.092, -3.11, -3.987, -4.663, -5.089, -5.234, -5.089,
+    6.602, 7.174, 7.92, 8.412, -1.003, 0.08, 0.921, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1.003, -2.092, -3.11, -3.987,
+    -4.663, -5.089, -5.234, -5.089, 6.602, 7.174, 7.92, 8.412, -1.003, 0.08, 0.921, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    -1.003, -2.092, -3.11, -3.987, -4.663, -5.089, -5.234, -5.089, 6.602, 7.174, 7.92, 8.412, -1.003, 0.08, 0.921,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, -1.003, -2.092, -3.11, -3.987, -4.663, -5.089, -5.234, -5.089, 6.602, 7.174, 7.92,
+    8.412, -1.003, 0.08, 0.921, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1.003, -2.092, -3.11, -3.987, -4.663, -5.089, -5.234,
+    -5.089, 6.602, 7.174, 7.92, 8.412, -1.003, 0.08, 0.921, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1.003, -2.092, -3.11,
+    -3.987, -4.663, -5.089, -5.234, -5.089, 6.602, 7.174, 7.92, 8.412, -1.003, 0.08, 0.921, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, -1.003, -2.092, -3.11, -3.987, -4.663, -5.089, -5.234, -5.089, 6.602, 7.174, 7.92, 8.412, -1.003, 0.08,
+    0.921])   # Store convention: > 0 discharging
+PYPSA_STORE_E = np.array([0, 0, 0, 0, 0, 0, 0, 0, 0, 1.003, 3.094, 6.201, 10.182, 14.835, 19.909, 25.123, 30.187,
+    23.555, 16.357, 8.42, 0, 1.003, 0.922, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.003, 3.094, 6.201, 10.182, 14.835,
+    19.909, 25.123, 30.187, 23.555, 16.357, 8.42, 0, 1.003, 0.922, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.003, 3.094,
+    6.201, 10.182, 14.835, 19.909, 25.123, 30.187, 23.555, 16.357, 8.42, 0, 1.003, 0.922, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 1.003, 3.094, 6.201, 10.182, 14.835, 19.909, 25.123, 30.187, 23.555, 16.357, 8.42, 0, 1.003, 0.922, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 1.003, 3.094, 6.201, 10.182, 14.835, 19.909, 25.123, 30.187, 23.555, 16.357, 8.42, 0,
+    1.003, 0.922, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.003, 3.094, 6.201, 10.182, 14.835, 19.909, 25.123, 30.187,
+    23.555, 16.357, 8.42, 0, 1.003, 0.922, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.003, 3.094, 6.201, 10.182, 14.835,
+    19.909, 25.123, 30.187, 23.555, 16.357, 8.42, 0, 1.003, 0.922, 0])   # MWh at the end of each hour
+</script>
+
+<div class="runner" data-runner="exercise" data-id="w6-e1" data-setup="setup-w6">
+<div class="runner-head"><h3>Exercise W6.1 Check GEOPHIRES-X by hand</h3></div>
+<div class="ex-prompt"><p>The plan’s first Definition of Done item: the GEOPHIRES-X heat output agrees with the hand calculation ṁ·c<sub>p</sub>·ΔT·η<sub>end-use</sub> within a few per cent. For the three injection temperatures in <code>GEO</code> compute <code>hand_mw</code> (a dict, temperature → MW) with the production temperature GEOPHIRES-X reports, and <code>dev_pct</code>, the deviation from GEOPHIRES-X in % (hand / GEOPHIRES − 1). Then compute <code>gain_per_10k</code>, the extra MW GEOPHIRES-X gives when the injection temperature falls from 50 to 40 °C, and <code>lcoh_usd_mmbtu</code>, the LCOH at 40 °C converted back to USD/MMBTU (1 MMBTU = 0.293071 MWh).</p></div>
+<div class="ex-hint">Q [MW] = 40 kg/s × 4.19 kJ/(kg K) × (T<sub>prod</sub> − T<sub>inj</sub>) × 0.9 / 1000. USD/MWh × 0.293071 MWh/MMBTU = USD/MMBTU.</div>
+<script type="text/x-python" data-role="starter">
+hand_mw = None
+dev_pct = None
+gain_per_10k = None
+lcoh_usd_mmbtu = None
+print(hand_mw, dev_pct, gain_per_10k, lcoh_usd_mmbtu)
+</script>
+<script type="text/x-python" data-role="test">
+assert hand_mw is not None and set(hand_mw) == {30, 40, 50}, "hand_mw needs the keys 30, 40, 50."
+assert abs(hand_mw[40] - 40 * 4.19 * (95.5 - 40) * 0.9 / 1000) < 1e-9, "hand_mw[40] = 40 * 4.19 * (95.5 - 40) * 0.9 / 1000."
+assert all(abs(dev_pct[t] - 100 * (hand_mw[t] / GEO[t][0] - 1)) < 1e-9 for t in GEO), "dev_pct[t] = 100 * (hand / GEOPHIRES - 1)."
+assert all(abs(dev_pct[t]) < 3 for t in GEO), "The deviations should be within a few per cent."
+assert abs(gain_per_10k - (GEO[40][0] - GEO[50][0])) < 1e-9, "gain_per_10k = GEOPHIRES output at 40 degC minus at 50 degC."
+assert abs(lcoh_usd_mmbtu - 22.45 * 0.293071) < 1e-6, "Convert USD/MWh to USD/MMBTU by multiplying with 0.293071."
+</script>
+<script type="text/x-python" data-role="solution">
+hand_mw = {t: FLOW * CP_W * (GEO[t][1] - t) * ETA_END / 1000 for t in GEO}
+dev_pct = {t: 100 * (hand_mw[t] / GEO[t][0] - 1) for t in GEO}
+gain_per_10k = GEO[40][0] - GEO[50][0]
+lcoh_usd_mmbtu = GEO[40][2] * 0.293071
+print(pd.DataFrame({"GEOPHIRES MW": {t: GEO[t][0] for t in GEO}, "hand MW": hand_mw, "deviation %": dev_pct,
+                    "LCOH USD/MWh": {t: GEO[t][2] for t in GEO}}).round(2))
+print(f"10 K colder return (50 -> 40 degC): +{gain_per_10k:.2f} MW ({gain_per_10k / GEO[50][0]:+.0%}); LCOH at 40 degC = {lcoh_usd_mmbtu:.2f} USD/MMBTU")
+</script>
+</div>
+
+<div class="runner" data-runner="exercise" data-id="w6-e2" data-setup="setup-w6">
+<div class="runner-head"><h3>Exercise W6.2 Heat pump COP and the hourly merit order</h3></div>
+<div class="ex-prompt"><p>The heat pump’s heat costs <code>elec_price / cop</code> per MWh of heat. Compute <code>hp_cost</code> (168 values), the number of hours <code>hp_cheaper</code> in which it beats the gas boiler (<code>BOILER_COST</code>), and <code>cop_55</code>: the COP series if the network supplied 55 °C instead of 70 °C (same Carnot fraction 0.45). How many hours would the heat pump beat the boiler then (<code>hp_cheaper_55</code>)? Plot both costs against the boiler cost for the first two days.</p></div>
+<div class="ex-hint">COP = 0.45 · T<sub>supply,K</sub> / (T<sub>supply</sub> − T<sub>outdoor</sub>). Lower supply temperature → smaller temperature lift → higher COP.</div>
+<script type="text/x-python" data-role="starter">
+hp_cost = None
+hp_cheaper = None
+cop_55 = None
+hp_cheaper_55 = None
+print(hp_cheaper, hp_cheaper_55)
+</script>
+<script type="text/x-python" data-role="test">
+assert hp_cost is not None and np.allclose(hp_cost, elec_price / cop), "hp_cost = elec_price / cop."
+assert hp_cheaper == int((elec_price / cop < BOILER_COST).sum()), "hp_cheaper: hours where hp_cost < BOILER_COST."
+assert np.allclose(cop_55, 0.45 * (273.15 + 55) / (55 - t_outdoor)), "cop_55 = 0.45 * (273.15 + 55) / (55 - t_outdoor)."
+assert hp_cheaper_55 == int((elec_price / cop_55 < BOILER_COST).sum()) and hp_cheaper_55 >= hp_cheaper, "hp_cheaper_55 with the 55 degC COP."
+</script>
+<script type="text/x-python" data-role="solution">
+hp_cost = elec_price / cop
+hp_cheaper = int((hp_cost < BOILER_COST).sum())
+cop_55 = 0.45 * (273.15 + 55) / (55 - t_outdoor)
+hp_cheaper_55 = int((elec_price / cop_55 < BOILER_COST).sum())
+print(f"COP at 70 degC: {cop.min():.2f}-{cop.max():.2f}; at 55 degC: {cop_55.min():.2f}-{cop_55.max():.2f}")
+print(f"Heat pump cheaper than the boiler ({BOILER_COST:.1f} EUR/MWh): {hp_cheaper} of 168 hours at 70 degC, {hp_cheaper_55} at 55 degC")
+plt.figure(figsize=(8, 3.2))
+plt.step(range(48), hp_cost[:48], where="mid", label="heat pump, 70 degC")
+plt.step(range(48), (elec_price / cop_55)[:48], where="mid", label="heat pump, 55 degC")
+plt.axhline(BOILER_COST, color="#A35F25", ls="--", label="gas boiler")
+plt.axhline(GEO_COST, color="0.4", ls=":", label="geothermal (variable)")
+plt.ylabel("EUR per MWh heat"); plt.xlabel("hour"); plt.legend(fontsize=8); plt.tight_layout()
+</script>
+</div>
+
+<div class="runner" data-runner="exercise" data-id="w6-e3" data-setup="setup-w6">
+<div class="runner-head"><h3>Exercise W6.3 The dispatch LP by hand</h3></div>
+<div class="ex-prompt"><p>Write <code>dispatch(e_nom=STORE_E)</code> that solves the week of sample code 5 with <code>linprog(method="highs")</code> and returns the objective. Per hour: geothermal <i>g</i> (0…P_GEO), boiler <i>b</i> (0…30), heat-pump electricity <i>h</i> (0…5 MW<sub>el</sub>), store power <i>s</i> (free sign, positive = discharge, as in PyPSA) and stored energy <i>e</i> (0…e_nom). Heat balance: <i>g</i> + <i>b</i> + COP·<i>h</i> + <i>s</i> = demand. Store: <i>e</i><sub>t</sub> = (1 − 0.001)·<i>e</i><sub>t−1</sub> − <i>s</i><sub>t</sub>, cyclic. Costs: 2 EUR/MWh geothermal, 45/0.92 boiler, the electricity price for <i>h</i>. Check the result against <code>PYPSA_OBJ</code> and store it in <code>obj</code>.</p></div>
+<div class="ex-hint">Five blocks of 168 variables: index <code>k * T + t</code>. Bounds for <i>s</i>: <code>(None, None)</code>. The grid connection (10 MW) never binds because the heat pump takes at most 5 MW, so it can be left out.</div>
+<script type="text/x-python" data-role="starter">
+def dispatch(e_nom=STORE_E, return_x=False):
+    # TODO
+    return None
+
+obj = dispatch()
+print(obj, PYPSA_OBJ)
+</script>
+<script type="text/x-python" data-role="test">
+assert obj is not None and abs(obj - PYPSA_OBJ) < 1.0, f"The objective should equal PyPSA's {PYPSA_OBJ:.0f} EUR within 1 EUR."
+assert dispatch(0.0) > obj + 1000, "Without storage (e_nom = 0) the week must be clearly more expensive."
+</script>
+<script type="text/x-python" data-role="solution">
+def dispatch(e_nom=STORE_E, return_x=False):
+    i = lambda k, t: k * T + t            # 0 geo, 1 boiler, 2 hp_el, 3 store p, 4 store e
+    c = np.zeros(5 * T)
+    c[0:T], c[T:2 * T], c[2 * T:3 * T] = GEO_COST, BOILER_COST, elec_price
+    A_eq, b_eq = np.zeros((2 * T, 5 * T)), np.zeros(2 * T)
+    for t in range(T):
+        A_eq[t, i(0, t)] = 1; A_eq[t, i(1, t)] = 1; A_eq[t, i(2, t)] = cop[t]; A_eq[t, i(3, t)] = 1
+        b_eq[t] = heat_demand[t]
+        r = T + t
+        A_eq[r, i(4, t)] = 1; A_eq[r, i(4, (t - 1) % T)] -= (1 - STORE_LOSS); A_eq[r, i(3, t)] = 1
+    bounds = [(0, P_GEO)] * T + [(0, 30)] * T + [(0, HP_NOM_EL)] * T + [(None, None)] * T + [(0, e_nom)] * T
+    res = linprog(c, A_eq=A_eq, b_eq=b_eq, bounds=bounds, method="highs")
+    return (res.fun, res.x) if return_x else res.fun
+
+obj, x = dispatch(return_x=True)
+print(f"Weekly cost: {obj:,.0f} EUR (PyPSA {PYPSA_OBJ:,.0f} EUR)")
+geo, boil, hp = x[:T], x[T:2*T], x[2*T:3*T] * cop
+fig, ax = plt.subplots(figsize=(8, 3.4))
+ax.stackplot(range(72), geo[:72], hp[:72], boil[:72], labels=["geothermal", "heat pump", "gas boiler"],
+             colors=["#A35F25", "#1D5C78", "0.6"])
+ax.plot(range(72), heat_demand[:72], "k", lw=1.2, label="demand")
+ax.set_xlabel("hour"); ax.set_ylabel("MW heat"); ax.legend(fontsize=8, loc="upper right"); fig.tight_layout()
+</script>
+</div>
+
+<div class="runner" data-runner="exercise" data-id="w6-e4" data-setup="setup-w6">
+<div class="runner-head"><h3>Exercise W6.4 Close the heat balance</h3></div>
+<div class="ex-prompt"><p>The plan’s second Definition of Done item: production − demand = the storage’s standing loss. From the PyPSA results compute <code>production</code> (geothermal at P_GEO in every hour + boiler + heat-pump heat, MWh), <code>surplus</code> = production − demand, and <code>standing_loss</code> = Σ 0.001 · e<sub>t−1</sub> (cyclic: the hour before the first is the last). Also compute <code>geo_util</code> (geothermal utilisation, %), <code>cycles</code> (charged energy / 40 MWh; charging is <code>PYPSA_STORE_P &lt; 0</code>) and <code>avg_cost</code> (objective / demand, EUR/MWh).</p></div>
+<div class="ex-hint">Geothermal runs at full output all week (its variable cost is the lowest), so its energy is P_GEO × 168. <code>np.roll(PYPSA_STORE_E, 1)</code> gives e<sub>t−1</sub> with the cyclic wrap.</div>
+<script type="text/x-python" data-role="starter">
+production = surplus = standing_loss = None
+geo_util = cycles = avg_cost = None
+print(production, surplus, standing_loss, geo_util, cycles, avg_cost)
+</script>
+<script type="text/x-python" data-role="test">
+assert None not in (production, surplus, standing_loss, geo_util, cycles, avg_cost), "Fill in all six results."
+assert abs(production - (P_GEO * T + PYPSA_BOILER.sum() + PYPSA_HP_HEAT.sum())) < 1e-6, "production = geothermal + boiler + heat pump."
+assert abs(surplus - standing_loss) < 0.05, "The surplus should equal the standing loss (rounding of the embedded arrays aside)."
+assert abs(standing_loss - (STORE_LOSS * np.roll(PYPSA_STORE_E, 1)).sum()) < 1e-9, "standing_loss = sum(0.001 * e_(t-1)), cyclic."
+assert abs(geo_util - 100.0) < 1e-6 and abs(cycles - (-PYPSA_STORE_P[PYPSA_STORE_P < 0].sum()) / 40) < 1e-9, "Utilisation 100 %; cycles = charged MWh / 40."
+assert abs(avg_cost - PYPSA_OBJ / heat_demand.sum()) < 1e-9, "avg_cost = objective / demand."
+</script>
+<script type="text/x-python" data-role="solution">
+geo_mwh = P_GEO * T
+production = geo_mwh + PYPSA_BOILER.sum() + PYPSA_HP_HEAT.sum()
+surplus = production - heat_demand.sum()
+standing_loss = (STORE_LOSS * np.roll(PYPSA_STORE_E, 1)).sum()
+geo_util = 100 * geo_mwh / (P_GEO * T)
+cycles = -PYPSA_STORE_P[PYPSA_STORE_P < 0].sum() / STORE_E
+avg_cost = PYPSA_OBJ / heat_demand.sum()
+print(f"Production {production:.1f} MWh, demand {heat_demand.sum():.1f} MWh, surplus {surplus:.2f} MWh, standing loss {standing_loss:.2f} MWh")
+print(f"Geothermal utilisation {geo_util:.0f} %, storage cycles {cycles:.1f}, average variable cost {avg_cost:.1f} EUR/MWh")
+</script>
+</div>
+
+<div class="runner" data-runner="exercise" data-id="w6-e5" data-setup="setup-w6">
+<div class="runner-head"><h3>Exercise W6.5 What is the heat storage worth?</h3></div>
+<div class="ex-prompt"><p>Paste your <code>dispatch</code> from W6.3 and run it for storage sizes 0, 10, 20, 40 and 80 MWh. Store the weekly cost in a Series <code>cost</code> (index = size), the saving against no storage in <code>saving</code>, and the marginal value of each added MWh of capacity in <code>marginal</code> (saving difference / size difference, for 10, 20, 40, 80). Then compare with the battery: in Week 4 a 4 MWh battery earned 757 EUR on one illustrative day. Which storage is worth more per MWh of capacity in these two illustrative cases, and why is that comparison not yet an investment decision?</p></div>
+<div class="ex-hint"><code>cost = pd.Series({e: dispatch(e) for e in [0, 10, 20, 40, 80]})</code>; <code>saving = cost[0] - cost</code>; <code>marginal = saving.diff().iloc[1:] / pd.Series(cost.index).diff().iloc[1:].values</code>.</div>
+<script type="text/x-python" data-role="starter">
+# paste dispatch() from W6.3 here
+
+cost = saving = marginal = None
+print(cost, saving, marginal)
+</script>
+<script type="text/x-python" data-role="test">
+assert isinstance(cost, pd.Series) and list(cost.index) == [0, 10, 20, 40, 80], "cost: index 0, 10, 20, 40, 80."
+assert abs(cost[40] - PYPSA_OBJ) < 1.0, "cost[40] should equal the worked example."
+assert np.all(np.diff(cost.values) <= 1e-6), "More storage can never make the week more expensive."
+assert abs(saving[20] - (cost[0] - cost[20])) < 1e-9, "saving = cost[0] - cost."
+assert len(marginal) == 4 and marginal.iloc[0] > marginal.iloc[-1], "The marginal value should fall with size."
+</script>
+<script type="text/x-python" data-role="solution">
+def dispatch(e_nom=STORE_E, return_x=False):
+    i = lambda k, t: k * T + t
+    c = np.zeros(5 * T)
+    c[0:T], c[T:2 * T], c[2 * T:3 * T] = GEO_COST, BOILER_COST, elec_price
+    A_eq, b_eq = np.zeros((2 * T, 5 * T)), np.zeros(2 * T)
+    for t in range(T):
+        A_eq[t, i(0, t)] = 1; A_eq[t, i(1, t)] = 1; A_eq[t, i(2, t)] = cop[t]; A_eq[t, i(3, t)] = 1
+        b_eq[t] = heat_demand[t]
+        r = T + t
+        A_eq[r, i(4, t)] = 1; A_eq[r, i(4, (t - 1) % T)] -= (1 - STORE_LOSS); A_eq[r, i(3, t)] = 1
+    bounds = [(0, P_GEO)] * T + [(0, 30)] * T + [(0, HP_NOM_EL)] * T + [(None, None)] * T + [(0, e_nom)] * T
+    res = linprog(c, A_eq=A_eq, b_eq=b_eq, bounds=bounds, method="highs")
+    return (res.fun, res.x) if return_x else res.fun
+
+sizes = [0, 10, 20, 40, 80]
+cost = pd.Series({e: dispatch(e) for e in sizes})
+saving = cost[0] - cost
+marginal = pd.Series(np.diff(saving.values) / np.diff(sizes), index=sizes[1:])
+print(pd.DataFrame({"weekly cost EUR": cost, "saving EUR": saving}).round(0))
+print("Marginal value, EUR per MWh of capacity per week:", marginal.round(1).to_dict())
+print(f"Heat storage, first 10 MWh: {marginal.iloc[0] / 7:.0f} EUR per MWh capacity per day; "
+      f"Week 4 battery: {757 / 4:.0f} EUR per MWh capacity per day (one illustrative day)")
+print("Not a decision yet: different days and seasons, investment costs per MWh, lifetimes and risks differ.")
+</script>
+</div>
+</section>
+
+<section class="msec" data-sec="project" data-title="Mini-project">
+<h2><span class="secno">6</span>Local mini-project: a Hungarian geothermal doublet in a district heating system</h2>
+<div class="prose">
+<p><span class="tag local">Local</span> From the plan: using the OGRe portal, choose a Hungarian area, estimate the geothermal gradient and the reservoir depth, and run GEOPHIRES-X for several reinjection temperatures (e.g. 30, 40, 50 °C). Then extend the Week 5 heat demand and optimise a winter and a transitional week. Show the geothermal utilisation, the boiler heat it displaces, the storage cycles, and how a lower return temperature (Week 5) increases the geothermal heat output.</p>
+<ol class="steps">
+  <li><b>Repository</b> <code>geothermal-dh-dispatch-hu</code>, MIT licence, Python <code>.gitignore</code>; <code>environment.yml</code> from <code>optim</code>.</li>
+  <li><b>Site data from OGRe:</b> pick an area, read the temperature at depth or the gradient, the depth of a candidate reservoir and any nearby geothermal district heating projects; record map layers, values and the date. OGRe is an overview at national scale and is not enough on its own for project-level planning (the plan and the platform’s own description say so).</li>
+  <li><b>GEOPHIRES-X runs:</b> reinjection 30, 40, 50 °C, and a flow-rate sensitivity; check each against ṁ·c<sub>p</sub>·ΔT·η (Definition of Done). Convert LCOH to USD/MWh and to EUR/MWh with a dated exchange rate.</li>
+  <li><b>Calibrate costs:</b> replace the drilling cost correlation with a value from a named source (the plan suggests the “Well Drilling and Completion Capital Cost” parameter), or report the LCOH as uncalibrated.</li>
+  <li><b>Heat demand:</b> extend the Week 5 network’s demand to hourly profiles for a winter and a transitional week (outdoor-temperature model as in sample code 5, or measured data).</li>
+  <li><b>Dispatch in PyPSA</b> for both weeks with geothermal, boiler, heat pump and store; electricity prices from Week 4 (real HU day-ahead prices of the same weeks) and a gas price with source and date.</li>
+  <li><b>Checks:</b> heat balance (production − demand = standing loss), geothermal utilisation, storage cycles, displaced boiler heat versus a no-geothermal case.</li>
+  <li><b>Link to Week 5:</b> run the dispatch with the geothermal output for 50, 40 and 30 °C return and show the change in weekly cost: the value of a better return temperature in EUR.</li>
+</ol>
+</div>
+<div class="codeblock-head"><span class="cb-title">Suggested folder structure</span></div>
+<pre><code>geothermal-dh-dispatch-hu/
+├── data/
+│   ├── ogre_site.md           # chosen area, layers, values, date (with screenshots)
+│   ├── prices/                # electricity (Week 4) and gas price with source
+│   └── demand/                # hourly heat demand for the two weeks
+├── src/
+│   ├── geothermal.py          # GEOPHIRES-X runs, hand check, LCOH conversion
+│   ├── dispatch.py            # PyPSA heat system (sample code 5 generalised)
+│   └── analysis.py            # utilisation, displaced boiler heat, return-temperature value
+├── tests/test_checks.py       # hand check within a few %, heat balance, storage bounds
+├── notebooks/week6_analysis.ipynb
+├── assumptions.csv            # every cost and price with source, currency and date
+├── figures/
+├── main.py
+├── environment.yml
+└── README.md</code></pre>
+</section>
+
+<section class="msec" data-sec="done" data-title="Definition of Done">
+<h2><span class="secno">7</span>Definition of Done</h2>
+<p>The plan’s “Done when…” items for Week 6. The week can be marked complete only when every item is ticked.</p>
+<ul class="dod" data-dod="week-6">
+  <li data-item="0"><input type="checkbox" id="dod-w6-0"><label for="dod-w6-0">The GEOPHIRES-X heat output agrees with the hand calculation (ṁ·cp·ΔT·η_end-use) within a few per cent.</label></li>
+  <li data-item="1"><input type="checkbox" id="dod-w6-1"><label for="dod-w6-1">The dispatch heat balance closes (production − demand = storage standing loss).</label></li>
+  <li data-item="2"><input type="checkbox" id="dod-w6-2"><label for="dod-w6-2">The source and currency of the cost data are documented.</label></li>
+</ul>
+<div class="complete-bar" data-complete="week-6"></div>
+</section>
+
+<section class="msec" data-sec="videos" data-title="Videos">
+<h2><span class="secno">8</span>Videos and free resources</h2>
+<p class="src">Links taken from Fabian Neumann’s course video page (fneum.github.io) on 27 Nov 2026; no GEOPHIRES-X video tutorial could be confirmed, so the documentation and the free GeotherMOOC are listed as resources. Links open in a new tab.</p>
+<ul class="videos">
+  <li><a href="https://www.youtube.com/watch?v=KSnIcPyuQT8" target="_blank" rel="noopener">Data Science for Energy System Modelling – Lecture 8: Sector-Coupling</a><div class="vmeta">Fabian Neumann, TU Berlin (YouTube). Length: not verified, see YouTube.</div><p>Heat pumps, thermal storage and district heating in energy system models: the system view behind sections 2.4–2.6.</p></li>
+  <li><a href="https://www.youtube.com/watch?v=CRZ3OvZCh48" target="_blank" rel="noopener">Data Science for Energy System Modelling – Workshop 12: PyPSA Sector-Coupling</a><div class="vmeta">Fabian Neumann, TU Berlin (YouTube). Length: not verified, see YouTube.</div><p>Links with time-varying efficiency, Stores and several buses in PyPSA: the techniques of the worked example.</p></li>
+</ul>
+<h3>Free resources</h3>
+<ul>
+  <li><a href="https://github.com/NREL/GEOPHIRES-X" target="_blank" rel="noopener">GEOPHIRES-X on GitHub</a>: documentation and the <code>tests/examples</code> folder with direct-use heat and district heating examples, as the plan suggests.</li>
+  <li><a href="https://map.mbfsz.gov.hu/ogre/" target="_blank" rel="noopener">OGRe – Hungarian Geothermal System</a> (SZTFH; English version and user manual available): an overview-scale national geothermal information platform; not sufficient on its own for project-level planning.</li>
+  <li><a href="https://mooc.uniurb.it/wp/?p=1024" target="_blank" rel="noopener">GeotherMOOC</a> (University of Urbino with SAIPEM): a free online course on the whole geothermal value chain, published in 2025.</li>
+  <li><a href="https://online-learning.tudelft.nl/courses/decarbonization-of-heat-an-introduction-to-sustainable-heating-and-cooling-systems" target="_blank" rel="noopener">TU Delft: Decarbonization of Heat</a> (edX MOOC), also recommended for Week 5.</li>
+  <li><a href="https://fneum.github.io/data-science-for-esm/dsesm/workshop-pypsa-sector-coupling" target="_blank" rel="noopener">Course notebook: PyPSA Sector-Coupling</a>.</li>
+</ul>
+</section>
+
+<section class="msec" data-sec="quiz" data-title="Quiz">
+<h2><span class="secno">9</span>Quiz</h2>
+<div class="quiz" data-quiz="week-6"></div>
+</section>
+
+<section class="msec" data-sec="career" data-title="Career relevance">
+<h2><span class="secno">10</span>Career relevance</h2>
+<div class="note bess"><p><b>Why it matters for BESS work.</b> Heat pumps, electric boilers and thermal stores compete with and complement batteries for the same cheap or surplus electricity. A modeller who can put both in one PyPSA model and compare their value on the same prices can advise on the whole flexibility portfolio, not only on batteries.</p></div>
+<figure>
+<svg viewBox="0 0 700 200" role="img" aria-labelledby="fw68t">
+<title id="fw68t">The complete course as one chain of models</title>
+<g font-size="12">
+<g stroke-width="1.5"><rect x="10" y="20" width="120" height="50" rx="6" class="fi-surface2 st-line"/><rect x="150" y="20" width="120" height="50" rx="6" class="fi-surface2 st-line"/><rect x="290" y="20" width="120" height="50" rx="6" class="fi-surface2 st-line"/><rect x="430" y="20" width="120" height="50" rx="6" class="fi-surface2 st-line"/><rect x="570" y="20" width="120" height="50" rx="6" class="fi-surface2 st-line"/>
+<rect x="150" y="120" width="120" height="50" rx="6" class="fi-surface2 st-line"/><rect x="290" y="120" width="120" height="50" rx="6" class="fi-copper-soft st-line"/><rect x="430" y="120" width="120" height="50" rx="6" class="fi-surface2 st-line"/></g>
+<g class="svgtext" text-anchor="middle" font-size="11.5"><text x="70" y="42">W0–1</text><text x="70" y="58" class="svgmuted">Python, data</text><text x="210" y="42">W2–3</text><text x="210" y="58" class="svgmuted">grid, BESS control</text><text x="350" y="42">W4</text><text x="350" y="58" class="svgmuted">market, arbitrage</text><text x="490" y="42">E1–E2</text><text x="490" y="58" class="svgmuted">economics, stacking</text><text x="630" y="42">E3–E4</text><text x="630" y="58" class="svgmuted">PV/wind, Excel</text>
+<text x="210" y="142">W5</text><text x="210" y="158" class="svgmuted">DH hydraulics</text><text x="350" y="142">W6</text><text x="350" y="158" class="svgmuted">geothermal, dispatch</text><text x="490" y="142">Career</text><text x="490" y="158" class="svgmuted">portfolio</text></g>
+<g class="st-steel" stroke-width="2" fill="none"><path d="M130 45 h18"/><path d="M270 45 h18"/><path d="M410 45 h18"/><path d="M550 45 h18"/><path d="M270 145 h18"/><path d="M410 145 h18"/><path d="M350 70 V118"/></g>
+<text x="350" y="192" text-anchor="middle" class="svgmuted" font-size="11">The PyPSA skills of Week 4 carry the heat system of Week 6; the return temperature of Week 5 sets its geothermal output.</text>
+</g>
+</svg>
+<figcaption>Figure W6.8 The core track ends here: electricity and heat, physics and economics, in one portfolio.</figcaption>
+</figure>
+<div class="prose">
+<p><b>CV keywords you can now honestly use:</b> geothermal techno-economic modelling, GEOPHIRES-X, LCOH, district heating dispatch optimisation, sector coupling, heat pumps (COP modelling), thermal energy storage, PyPSA multi-carrier models.</p>
+<p><b>Danish and Hungarian focus.</b> Large heat pumps and thermal storage in district heating are central topics of Danish district heating research (for example the 4DH research centre at Aalborg University); Hungary already has geothermal district heating systems, which the OGRe portal maps. A project that runs a Hungarian doublet through a Danish-style multi-source dispatch shows you can work in both contexts.</p>
+<p><b>From your audit background:</b> energy audits look at heat supply options and their costs. The distinction between LCOH and dispatch cost, and a dispatch model with a heat pump and storage, let you evaluate a client’s heat-supply alternatives quantitatively rather than by rule of thumb.</p>
+</div>
+</section>
+
+<section class="msec" data-sec="glossary" data-title="Glossary">
+<h2><span class="secno">11</span>Glossary</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>English</th><th>Magyar</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>Geothermal doublet</td><td>geotermikus kútpár (dublett)</td><td>One production and one reinjection well.</td></tr>
+<tr><td>Geothermal gradient</td><td>geotermikus gradiens</td><td>Temperature increase with depth, °C/km.</td></tr>
+<tr><td>Bottom-hole temperature</td><td>talphőmérséklet</td><td>Temperature at the bottom of a well.</td></tr>
+<tr><td>Production / reinjection temperature</td><td>kifolyó / visszasajtolási hőmérséklet</td><td>Water temperature at the wellhead / back into the reservoir.</td></tr>
+<tr><td>Thermal drawdown</td><td>termikus leépülés (lehűlés)</td><td>Decline of production temperature over the lifetime.</td></tr>
+<tr><td>Productivity / injectivity index</td><td>termelékenységi / besajtolhatósági index</td><td>Flow per unit pressure difference, kg/s/bar.</td></tr>
+<tr><td>Direct-use heat</td><td>közvetlen hőhasznosítás</td><td>Using geothermal heat without converting it to electricity.</td></tr>
+<tr><td>Levelised cost of heat (LCOH)</td><td>fajlagos hőköltség (LCOH)</td><td>Lifetime cost divided by lifetime heat.</td></tr>
+<tr><td>Coefficient of performance (COP)</td><td>teljesítménytényező (COP)</td><td>Heat output per unit of electricity.</td></tr>
+<tr><td>Carnot efficiency</td><td>Carnot-hatásfok</td><td>Thermodynamic limit of a heat pump’s COP.</td></tr>
+<tr><td>Thermal energy storage</td><td>hőtároló</td><td>Hot-water tank or pit storing heat for hours to months.</td></tr>
+<tr><td>Standing loss</td><td>önkisülés (állandó veszteség)</td><td>Share of stored energy lost per hour.</td></tr>
+<tr><td>Sector coupling</td><td>szektorcsatolás</td><td>Linking electricity, heat, gas and transport systems.</td></tr>
+<tr><td>Merit order</td><td>érdemsorrend (merit order)</td><td>Units sorted by variable cost.</td></tr>
+<tr><td>Dispatch</td><td>menetrend (üzemvitel)</td><td>Hour-by-hour operation of the units.</td></tr>
+<tr><td>MMBTU</td><td>millió BTU</td><td>Energy unit used by GEOPHIRES-X: 0.293 MWh.</td></tr>
+</tbody></table></div>
+</section>
+</article>
 <footer class="sitefoot">
   <p>Built in November 2026 from the learning plan “4-week practical Python learning plan for energy engineers”. Library versions, market rules and limits change: items marked <span class="tag verify">Verify current value</span> must be checked against the current source before use. Code translated from the plan is marked <span class="tag retest">Re-test locally after translation</span>.</p>
 </footer>
@@ -8222,14 +9684,14 @@ var MODULES = [
     bess: "Arbitrage revenue, cycle count and a simplified payback with CAPEX, degradation and grid-fee assumptions.",
     dod: ["The profit can be checked by hand (Σ price × net market power × Δt).", "There is no simultaneous charging and discharging.", "Every economic assumption has a source."],
     verify: "Since 1 October 2025 the coupled European day-ahead market settles in 15-minute units (from the plan): either build a quarter-hourly model or document the hourly averaging." },
-  { id: "week-5", label: "Week 5", title: "District heating hydraulics and heat losses", lines: ["DH hydraulics,", "heat losses"], hours: "8–10 h", track: "core", built: false,
+  { id: "week-5", label: "Week 5", title: "District heating hydraulics and heat losses", lines: ["DH hydraulics,", "heat losses"], hours: "8–10 h", track: "core", built: true,
     libs: "pandapipes", env: "grid",
     goal: "Compute the hydraulic and thermal behaviour of a district heating network (mass flows, velocities, pressure drop, heat loss, supply and return temperatures) and how they depend on the temperature level.",
     methods: "create_junction, create_pipe_from_parameters, create_circ_pump_const_pressure, create_heat_consumer; pipeflow modes 'sequential' and 'bidirectional'; res_junction.t_k, res_pipe.v_mean_m_per_s, res_heat_consumer; Q = ṁ·cp·ΔT; pipe loss q = U·π·D·(T_water − T_ground). In the browser: Q = ṁ·cp·ΔT with numpy.",
     mini: "Build a radial network with 5–10 heat consumers and compute the same heat demand at two temperature levels (e.g. 90/60 °C and 70/40 °C): how do mass flow, velocity, pressure drop, pumping demand and relative heat loss change? Also examine one consumer whose return temperature is 10 K higher than designed. The plan’s sample code 4 is the worked example.",
     bess: "Sector coupling: heat-side flexibility (thermal storage, heat pump) as the counterpart of a BESS.",
     dod: ["The heat balance closes (source = consumers + pipe losses, within 0.5%).", "The order of magnitude of the pipe loss matches the manufacturer’s W/m data.", "Velocities and specific pressure losses have been compared with a named design recommendation from the literature."] },
-  { id: "week-6", label: "Week 6", title: "Geothermal heat source and DH dispatch", lines: ["Geothermal,", "DH dispatch"], hours: "8–10 h", track: "core", built: false,
+  { id: "week-6", label: "Week 6", title: "Geothermal heat source and DH dispatch", lines: ["Geothermal,", "DH dispatch"], hours: "8–10 h", track: "core", built: true,
     libs: "GEOPHIRES-X + PyPSA", env: "optim",
     goal: "Estimate the heat output and levelised cost of heat (LCOH) of a geothermal doublet, then add geothermal heat to the hourly dispatch of a district heating system with a gas boiler, a heat pump and thermal storage.",
     methods: "Geothermal gradient, bottom-hole temperature, production and reinjection temperature, thermal drawdown; Q = ṁ·cp·(T_out − T_reinj); GEOPHIRES-X inputs and outputs (direct-use heat, LCOH in USD/MMBTU, 1 MMBTU = 0.293 MWh); PyPSA heat bus, heat pump as a Link with time-varying COP, thermal Store with standing_loss, gas boiler marginal_cost = gas price / efficiency.",
@@ -8362,6 +9824,28 @@ var QUIZ = {
     { q: "Why can an LP charge and discharge a battery in the same hour when prices are negative?", o: ["Because of a solver bug", "Because wasting energy through round-trip losses is then paid, and the LP has no rule against it", "Because negative prices reverse the efficiency", "It cannot happen in an LP"], a: 1, e: "Fix it with a binary variable (MILP), a custom constraint, or detect and report it." },
     { q: "Which statement about the profit of a perfect-foresight optimisation is correct?", o: ["It is a lower bound of the real profit", "It is an upper bound, because real operation relies on forecasts", "It equals the real profit if the prices are historical", "It is unaffected by the forecast quality"], a: 1, e: "Report it as an upper bound or apply a documented haircut; rolling-horizon models are closer to reality." },
     { q: "Since when does the coupled European day-ahead market (including HUPX) use a 15-minute market time unit?", o: ["1 January 2024", "Delivery day 1 October 2025", "1 January 2027", "It still trades hourly products only"], a: 1, e: "Hourly indices are still published as the average of the four quarter-hours. Verify current rules with the exchange." }
+  ],
+  "week-5": [
+    { q: "A consumer needs 300 kW with 90 degC supply and 60 degC return (cp = 4.2 kJ/(kg K)). Its mass flow is about…", o: ["1.0 kg/s", "2.4 kg/s", "7.1 kg/s", "10 kg/s"], a: 1, e: "300 / (4.2 x 30) = 2.38 kg/s." },
+    { q: "The same heat is delivered with a ΔT of 20 K instead of 35 K. Roughly how does the pressure loss change?", o: ["It stays the same", "It rises about 1.75 times", "It rises about 3 times (with the mass flow squared)", "It falls"], a: 2, e: "Mass flow x 35/20 = 1.75; pressure loss roughly with the square: about 3 times; pumping power with the cube." },
+    { q: "When is pandapipes' 'bidirectional' mode needed?", o: ["Only for gas networks", "When consumer mass flows depend on temperatures, e.g. heat consumers with a heat demand and a return temperature", "Never, sequential is always exact", "Only with more than 100 pipes"], a: 1, e: "Sequential solves hydraulics with assumed temperatures and does not iterate; in the sample code the balance then misses by about 1 %." },
+    { q: "In pandapipes 0.18, what is res_pipe.t_to_k at a pipe that ends where several streams mix?", o: ["The water temperature leaving that pipe", "The mixed temperature of the end junction", "The ground temperature", "The supply temperature of the plant"], a: 1, e: "Use t_outlet_k for the pipe's own outlet; with t_to_k the heat balance is wrong by the mixing (Exercise W5.5)." },
+    { q: "A pipe with U = 0.5 W/(m2 K) on D = 0.15 m carries 90 degC water in 10 degC ground. Its heat loss per metre is about…", o: ["6 W/m", "19 W/m", "38 W/m", "75 W/m"], a: 1, e: "0.5 x pi x 0.15 x 80 = 18.8 W/m." },
+    { q: "Why does the relative heat loss of a network rise in summer?", o: ["Pipes conduct better in summer", "The pipes lose about the same heat while much less heat is delivered", "The ground is colder", "Pumps add heat"], a: 1, e: "Loss depends on the water and ground temperatures, not on the load; the delivered heat falls." },
+    { q: "Compared with pandapipes' default friction model, the Colebrook-White equation in the sample network gives…", o: ["the same loss", "a 10-25 % higher pressure loss", "a lower loss", "an infeasible result"], a: 1, e: "The flow is in the transition region where the fully rough Nikuradse value underestimates λ; choose friction_model='colebrook' and report it." },
+    { q: "One substation returns 10 K warmer than designed. Which effect is NOT expected?", o: ["Higher mass flow at that consumer", "Higher pressure loss in its branch", "Higher return temperature at the plant", "Lower supply temperature required at the plant"], a: 3, e: "Flow rises (+40 % in the example), branch pressure loss nearly doubles and the plant return warms by about 5 K; the supply temperature requirement does not fall." },
+    { q: "Lowering the network from 90/55 to 70/40 degC for the same heat demand…", o: ["lowers both heat loss and pumping power", "lowers heat loss but raises mass flow and pumping power", "raises heat loss and lowers pumping power", "changes nothing"], a: 1, e: "In the example: heat loss -28 %, mass flow +17 %, pumping +56 %." }
+  ],
+  "week-6": [
+    { q: "A doublet produces 40 kg/s at 95 degC and reinjects at 40 degC (cp = 4.19 kJ/(kg K), end-use efficiency 0.9). The heat output is about…", o: ["4.6 MW", "8.3 MW", "16 MW", "0.9 MW"], a: 1, e: "40 x 4.19 x 55 x 0.9 / 1000 = 8.3 MW." },
+    { q: "Why does a lower district heating return temperature raise the geothermal output?", o: ["It raises the reservoir temperature", "The water is reinjected colder, so more heat is extracted per kg from the same flow", "It reduces the pump power to zero", "It does not; output depends only on depth"], a: 1, e: "Q = m cp (T_prod - T_reinj): in the example each 10 K colder reinjection adds about 1.4 MW." },
+    { q: "GEOPHIRES-X reports an LCOH of 6.58 USD/MMBTU. In USD/MWh this is about…", o: ["1.9", "6.6", "22.5", "65.8"], a: 2, e: "1 MMBTU = 0.293071 MWh: 6.58 / 0.293071 = 22.45 USD/MWh." },
+    { q: "Why does sample code 5 give geothermal a marginal cost of 2 EUR/MWh instead of its LCOH?", o: ["To make it run more", "Because the dispatch only compares variable costs; the investment in the wells is sunk once they exist", "Because the LCOH is unknown", "PyPSA cannot handle higher costs"], a: 1, e: "LCOH answers the investment question; marginal costs decide the hourly operation." },
+    { q: "How is a heat pump modelled in sample code 5?", o: ["As a Generator on the heat bus", "As a Link from the electricity bus to the heat bus with efficiency = COP time series", "As a Store", "As a negative Load"], a: 1, e: "Its p_nom is in MW of electricity; the heat output is COP x electrical input." },
+    { q: "With COP = 2.1 and an electricity price of 100 EUR/MWh, the heat pump's variable heat cost is about…", o: ["21 EUR/MWh", "48 EUR/MWh", "100 EUR/MWh", "210 EUR/MWh"], a: 1, e: "100 / 2.1 = 47.6 EUR/MWh: just below the boiler's 45 / 0.92 = 48.9 EUR/MWh." },
+    { q: "In the sample week, production exceeds demand by 1.13 MWh. Why?", o: ["A modelling error", "The heat store's standing loss of 0.1 %/h has to be covered", "The heat pump's losses", "Network heat losses"], a: 1, e: "The plan's check: production - demand = storage standing loss." },
+    { q: "Doubling the heat store from 40 to 80 MWh in the sample week…", o: ["doubles the saving", "saves nothing more: the evening peak is already covered", "makes the week more expensive", "halves the boiler use"], a: 1, e: "The value of storage capacity saturates; Exercise W6.5 shows the falling marginal value." },
+    { q: "What does the OGRe portal provide, according to its description?", o: ["Project-level reservoir models ready for drilling", "Overview-scale geological and geothermal data for Hungary, not sufficient on its own for project planning", "Electricity prices", "District heating tariffs"], a: 1, e: "Use it for screening; a project needs site-specific data and studies." }
   ]
 };
 
